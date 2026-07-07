@@ -423,13 +423,13 @@
     const options = spec || {};
     const player = getPlayer(state, targetId);
     if (!player || !isActive(player)) return { ok: false, reason: "目标已不在场" };
-    const room = getRoom(state, player.roomId);
-    if (state.meta.phase === "night" && hasRoleSkill(player, "tourist") && room && room.id === "garden" && !options.bypassImmunity) {
-      return { ok: true, prevented: "游客夜晚在中央花园免疫伤害" };
-    }
     if (options.bypassProtection) {
       markDead(state, player, options.cause || "精神崩溃", options.sourceId, true);
       return { ok: true, died: true, bypassProtection: true };
+    }
+    const room = getRoom(state, player.roomId);
+    if (state.meta.phase === "night" && hasRoleSkill(player, "tourist") && room && room.id === "garden" && !options.bypassImmunity) {
+      return { ok: true, prevented: "游客夜晚在中央花园免疫伤害" };
     }
     const amount = Number(options.amount == null ? 1 : options.amount);
     const nextHp = options.lethalTag ? 0 : Math.max(0, player.stats.hp - amount);

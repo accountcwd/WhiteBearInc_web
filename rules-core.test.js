@@ -284,6 +284,172 @@ test("夺取技能会替换旧技能并初始化被动资源", () => {
   assert.equal(killer.items.armorAvailable, true);
 });
 
+test("自动返巢由系统补行动，应用后清除返巢标记", () => {
+  const game = state(2);
+  const player = game.players[0];
+  player.roomId = "broadcast";
+  player.autoReturn = true;
+  player.visitedHabitatDay = false;
+  const parsed = Core.parseActionText("", game.players);
+  const auto = parsed.find((item) => item.playerId === player.id && item.system);
+  assert.equal(auto.valid, true);
+  assert.equal(auto.action.kind, "autoReturn");
+  const preview = Core.previewMovements(game, parsed);
+  Core.applyMovementPreview(game, preview);
+  assert.equal(player.roomId, player.habitats[0]);
+  assert.equal(player.autoReturn, false);
+  assert.equal(player.visitedHabitatDay, true);
+});
+
+test("清洁工电梯免耗，程序员停止电梯只允许自己继续使用", () => {
+  const game = state(18);
+  const cleaner = game.players.find((player) => player.roleId === "cleaner");
+  const programmer = game.players.find((player) => player.roleId === "programmer");
+  const chairman = game.players.find((player) => player.roleId === "chairman");
+  let preview = Core.previewMovements(game, [{ playerId: cleaner.id, valid: true, action: { kind: "elevator", targetFloor: 9 } }]);
+  let item = preview.find((entry) => entry.playerId === cleaner.id);
+  assert.equal(item.ok, true);
+  assert.equal(item.cost, 0);
+
+  const beforeSta = programmer.stats.sta;
+  const stop = Core.useSkill(game, programmer.id, "programmer-stop", {});
+  assert.equal(stop.ok, true);
+  assert.equal(programmer.stats.sta, beforeSta - 1);
+
+  preview = Core.previewMovements(game, [
+    { playerId: chairman.id, valid: true, action: { kind: "elevator", targetFloor: 9 } },
+    { playerId: programmer.id, valid: true, action: { kind: "elevator", targetFloor: 9 } }
+  ]);
+  assert.match(preview.find((entry) => entry.playerId === chairman.id).reason, /程序员/);
+  item = preview.find((entry) => entry.playerId === programmer.id);
+  assert.equal(item.ok, true);
+  assert.equal(item.cost, 1);
+});
+
+test("魔术师交换夜晚移动目的地并豁免当回合返巢检查", () => {
+  const game = state(18);
+  game.meta.phase = "night";
+  const magician = game.players.find((player) => player.roleId === "magician");
+  const chairman = game.players.find((player) => player.roleId === "chairman");
+  const bodyguard = game.players.find((player) => player.roleId === "bodyguard");
+  chairman.visitedHabitatDay = false;
+  bodyguard.visitedHabitatDay = false;
+  const swap = Core.useSkill(game, magician.id, "magician-swap", { a: chairman.id, b: bodyguard.id });
+  assert.equal(swap.ok, true);
+  const preview = Core.previewMovements(game, [
+    { playerId: chairman.id, valid: true, action: { kind: "down" } },
+    { playerId: bodyguard.id, valid: true, action: { kind: "down" } }
+  ]);
+  const chairmanPreview = preview.find((item) => item.playerId === chairman.id);
+  const bodyguardPreview = preview.find((item) => item.playerId === bodyguard.id);
+  assert.equal(chairmanPreview.toRoomId, "lab");
+  assert.equal(bodyguardPreview.toRoomId, "secretary");
+  assert.equal(chairmanPreview.magicHabitatExempt, true);
+  Core.applyMovementPreview(game, preview);
+  assert.equal(chairman.visitedHabitatDay, true);
+  assert.equal(bodyguard.visitedHabitatDay, true);
+});
+
+test("保镖不能攻击董事长，伤害过冯秉昊者不能再主动攻击他", () => {
+  const game = state(10);
+  const chairman = game.players.find((player) => player.roleId === "chairman");
+  const bodyguard = game.players.find((player) => player.roleId === "bodyguard");
+  const feng = game.players.find((player) => player.roleId === "feng");
+  bodyguard.roomId = chairman.roomId;
+  let result = Core.resolveCombat(game, bodyguard.id, chairman.id);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /保镖/);
+
+  feng.roomId = chairman.roomId;
+  result = Core.applyDamage(game, feng.id, { amount: 1, sourceId: chairman.id, cause: "测试伤害" });
+  assert.equal(result.ok, true);
+  assert.deepEqual(feng.attackedFeng, [chairman.id]);
+  result = Core.resolveCombat(game, chairman.id, feng.id);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /冯秉昊/);
+});
+
+test("游客夜晚中央花园免疫普通伤害，但精神崩溃仍可绕过保护", () => {
+  const game = state(17);
+  const tourist = game.players.find((player) => player.roleId === "tourist");
+  game.meta.phase = "night";
+  tourist.roomId = "garden";
+  tourist.stats.hp = 1;
+  let result = Core.applyDamage(game, tourist.id, { amount: 99, cause: "夜晚测试伤害" });
+  assert.equal(result.prevented, "游客夜晚在中央花园免疫伤害");
+  assert.equal(tourist.status, "alive");
+  assert.equal(tourist.stats.hp, 1);
+  result = Core.applyDamage(game, tourist.id, { bypassProtection: true, cause: "未返回任一栖息地，精神崩溃" });
+  assert.equal(result.died, true);
+  assert.equal(tourist.status, "dead");
+});
+
+test("击杀奖励立即加属性，实验室死亡会追加毒气提示事件", () => {
+  const game = state(3);
+  const killer = game.players.find((player) => player.roleId === "chairman");
+  const victim = game.players.find((player) => player.roleId === "doctor");
+  victim.roomId = "lab";
+  const beforeStr = killer.stats.str;
+  const damage = Core.applyDamage(game, victim.id, { amount: 99, sourceId: killer.id, cause: "测试击杀" });
+  assert.equal(damage.died, true);
+  const pending = game.pendingDeaths.find((item) => item.playerId === victim.id);
+  const reward = Core.resolveKillReward(game, pending.id, killer.id, "str");
+  assert.equal(reward.ok, true);
+  assert.equal(killer.kills, 1);
+  assert.equal(killer.stats.str, beforeStr + 1);
+  assert.equal(game.round.eventQueue.some((item) => item.payload && item.payload.trigger === "lab-gas"), true);
+});
+
+test("公告只能发布一次，公屏投影只包含已发布公告", () => {
+  const game = state(2);
+  game.publicQueue.push(
+    { id: "pub-a", type: "notice", text: "已发布公告", published: false },
+    { id: "pub-b", type: "notice", text: "待发布公告", published: false }
+  );
+  let result = Core.publishAnnouncement(game, "pub-a");
+  assert.equal(result.ok, true);
+  result = Core.publishAnnouncement(game, "pub-a");
+  assert.equal(result.ok, false);
+  const projectionText = JSON.stringify(Core.publicProjection(game));
+  assert.match(projectionText, /已发布公告/);
+  assert.doesNotMatch(projectionText, /待发布公告/);
+});
+
+test("事件队列应用后不可重复应用，伤害事件会写入目标状态", () => {
+  const game = state(2);
+  const target = game.players[1];
+  const beforeHp = target.stats.hp;
+  const queued = Core.queueEvent(game, {
+    kind: "damage",
+    text: "测试队列伤害",
+    payload: { targetId: target.id, amount: 1, cause: "测试队列伤害" }
+  });
+  let result = Core.applyQueuedEvent(game, queued.id);
+  assert.equal(result.ok, true);
+  assert.equal(queued.applied, true);
+  assert.equal(target.stats.hp, beforeHp - 1);
+  result = Core.applyQueuedEvent(game, queued.id);
+  assert.equal(result.ok, false);
+});
+
+test("董事长解雇不能选择地下室，也不能连续两天指定同一目标", () => {
+  let game = state(18);
+  const chairman = game.players.find((player) => player.roleId === "chairman");
+  let result = Core.useSkill(game, chairman.id, "chairman-dismiss", { mode: "room", roomId: "basement" });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /地下室/);
+
+  game = state(18);
+  const chairman2 = game.players.find((player) => player.roleId === "chairman");
+  result = Core.useSkill(game, chairman2.id, "chairman-dismiss", { mode: "floor", floor: 7 });
+  assert.equal(result.ok, true);
+  game.meta.day = 2;
+  chairman2.skills.dailyUsedDay = null;
+  result = Core.useSkill(game, chairman2.id, "chairman-dismiss", { mode: "floor", floor: 7 });
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /连续两天/);
+});
+
 test("裁判界面脚本引用的固定ID全部存在于HTML", () => {
   const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
   const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
