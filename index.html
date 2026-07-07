@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>白熊公司 · 裁判结算台</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="public-app" class="public-shell hidden">
+    <header class="public-header">
+      <div>
+        <div class="eyebrow">WHITE BEAR CORPORATION</div>
+        <h1 id="public-title">白熊公司</h1>
+      </div>
+      <div class="public-clock">
+        <span id="public-phase">等待连接</span>
+        <strong id="public-timer">05:00</strong>
+      </div>
+    </header>
+    <main class="public-main">
+      <section class="public-building" aria-label="白熊公司大楼">
+        <div class="tower-glow"></div>
+        <div class="tower-mark">WB</div>
+        <div class="tower-lines"></div>
+      </section>
+      <section class="public-content">
+        <div class="public-statline">
+          <article><span>楼内存活</span><strong id="public-alive-count">—</strong></article>
+          <article><span>已逃出</span><strong id="public-escaped-count">—</strong></article>
+          <article><span>已死亡</span><strong id="public-dead-count">—</strong></article>
+        </div>
+        <section class="public-panel">
+          <div class="section-heading"><div><span class="eyebrow">PERSONNEL</span><h2>人员状态</h2></div></div>
+          <div id="public-roster" class="public-roster"></div>
+        </section>
+        <section class="public-panel feed-panel">
+          <div class="section-heading"><div><span class="eyebrow">BULLETIN</span><h2>公司公告</h2></div></div>
+          <div id="public-feed" class="public-feed"><p class="empty">等待裁判发布公告</p></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <div id="judge-app" class="app-shell">
+    <header class="topbar">
+      <div class="brand-block">
+        <span class="brand-mark">WB</span>
+        <div>
+          <div class="eyebrow">REFEREE OPERATIONS</div>
+          <h1>白熊公司 <span>0.2</span></h1>
+        </div>
+      </div>
+      <div class="session-strip">
+        <div class="session-pill"><span>当前阶段</span><strong id="session-phase">尚未开局</strong></div>
+        <div class="session-pill"><span>流程节点</span><strong id="session-stage">SETUP</strong></div>
+        <div class="timer-control">
+          <button id="timer-toggle" class="ghost-button" type="button">开始计时</button>
+          <strong id="judge-timer">05:00</strong>
+          <button id="timer-reset" class="icon-button" type="button" title="重置计时">↻</button>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="undo-button" class="ghost-button" type="button">撤销</button>
+        <button id="redo-button" class="ghost-button" type="button">重做</button>
+        <button id="open-public" class="primary-button" type="button">打开玩家公屏</button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar">
+        <nav id="main-nav">
+          <button class="nav-item active" data-tab="setup"><span>01</span>开局设置</button>
+          <button class="nav-item" data-tab="round"><span>02</span>回合控制</button>
+          <button class="nav-item" data-tab="players"><span>03</span>玩家状态</button>
+          <button class="nav-item" data-tab="building"><span>04</span>楼层总览</button>
+          <button class="nav-item" data-tab="events"><span>05</span>事件与公告</button>
+          <button class="nav-item" data-tab="history"><span>06</span>历史恢复</button>
+          <button class="nav-item" data-tab="reports"><span>07</span>终局与导出</button>
+          <button class="nav-item debug-nav" data-tab="debug"><span>DBG</span>Debug台</button>
+          <button class="nav-item" data-tab="rules"><span>?</span>规则速查</button>
+        </nav>
+        <div class="sidebar-footer">
+          <div class="save-indicator"><i></i><span id="save-status">等待开局</span></div>
+          <small>数据仅保存在本机浏览器</small>
+        </div>
+      </aside>
+
+      <main class="content-area">
+        <section id="tab-setup" class="tab-panel active">
+          <div class="page-heading">
+            <div><span class="eyebrow">MATCH INITIALIZATION</span><h2>开局设置</h2><p>录入玩家并手动分配角色。默认18人；少人或多人局会标记为人数变体，19人以上可使用“临时员工（无专属角色）”。</p></div>
+            <div class="heading-actions">
+              <label class="switch-row"><input id="setup-debug" type="checkbox"><span>Debug模式</span></label>
+              <button id="add-roster-player" class="ghost-button" type="button">新增玩家</button>
+              <button id="fill-default-roster" class="ghost-button" type="button">恢复18人模板</button>
+              <button id="create-game" class="primary-button" type="button">锁定并创建游戏</button>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="form-grid compact">
+              <label>对局名称<input id="game-title" value="白熊公司 · 测试局"></label>
+              <label>行动计时（分钟）<input id="timer-minutes" type="number" min="1" max="60" value="5"></label>
+            </div>
+          </div>
+          <div class="panel table-panel">
+            <div class="panel-title"><div><span class="eyebrow">ROSTER</span><h3>玩家与角色映射</h3></div><span id="roster-check" class="badge neutral">等待检查</span></div>
+            <div class="table-scroll">
+              <table><thead><tr><th>#</th><th>玩家名</th><th>角色</th><th>原始楼层</th><th>初始属性</th><th>操作</th></tr></thead><tbody id="setup-roster-body"></tbody></table>
+            </div>
+          </div>
+        </section>
+
+        <section id="tab-round" class="tab-panel">
+          <div class="page-heading">
+            <div><span class="eyebrow">ROUND OPERATIONS</span><h2>回合控制</h2><p id="round-subtitle">创建对局后开始。</p></div>
+            <div class="heading-actions"><button id="advance-phase" class="danger-button" type="button">推进下一阶段</button></div>
+          </div>
+          <div id="round-stepper" class="stepper"></div>
+          <div class="two-column">
+            <section class="panel">
+              <div class="panel-title"><div><span class="eyebrow">MOVEMENT INPUT</span><h3>批量行动录入</h3></div><button id="copy-action-template" class="ghost-button small" type="button">复制提交模板</button></div>
+              <textarea id="action-input" class="action-textarea" placeholder="【玩家1 上楼】&#10;【玩家2 使用电梯前往 9层】"></textarea>
+              <div class="button-row"><button id="parse-actions" class="primary-button" type="button">解析到行动表</button><button id="preview-movement" class="ghost-button" type="button">生成移动预览</button><button id="apply-movement" class="success-button" type="button">确认移动</button></div>
+              <div id="submission-summary" class="summary-strip"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-title"><div><span class="eyebrow">DAILY & ROUND SKILLS</span><h3>技能动作</h3></div></div>
+              <div class="form-grid">
+                <label>发动者<select id="skill-actor"></select></label>
+                <label>技能<select id="skill-kind"></select></label>
+                <label>目标A<select id="skill-target-a"></select></label>
+                <label>目标B / 房间<select id="skill-target-b"></select></label>
+                <label>参数<input id="skill-value" placeholder="楼层、属性或模式"></label>
+              </div>
+              <button id="apply-skill" class="primary-button full" type="button">执行技能（先记入历史）</button>
+              <p class="helper">复杂技能会根据当前角色与参数解释；无法自动确定时会要求裁判补充。</p>
+            </section>
+          </div>
+          <section class="panel table-panel">
+            <div class="panel-title"><div><span class="eyebrow">MOVEMENT REVIEW</span><h3>行动与移动预览</h3></div></div>
+            <div class="table-scroll"><table><thead><tr><th>玩家</th><th>原文</th><th>解析</th><th>起点</th><th>终点</th><th>消耗</th><th>判定</th></tr></thead><tbody id="movement-review-body"></tbody></table></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">PRIVATE GROUPS</span><h3>楼层讨论组与交互</h3></div><button id="copy-groups" class="ghost-button small" type="button">复制全部分组</button></div>
+            <div id="discussion-groups" class="group-grid"><p class="empty">确认移动后生成私密分组。</p></div>
+          </section>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">MANUAL RULING</span><h3>裁判事件</h3></div></div>
+            <div class="form-grid wide">
+              <label>事件类型<select id="manual-event-kind"><option value="note">裁判备注</option><option value="damage">伤害</option><option value="lethal">致死性伤害</option><option value="escape">逃出</option></select></label>
+              <label>目标<select id="manual-event-target"></select></label>
+              <label>来源<select id="manual-event-source"></select></label>
+              <label>说明<input id="manual-event-note" placeholder="原因与裁定依据"></label>
+            </div>
+            <button id="queue-manual-event" class="ghost-button" type="button">加入事件队列</button>
+          </section>
+        </section>
+
+        <section id="tab-players" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">PERSONNEL STATE</span><h2>玩家状态</h2><p>所有私密字段集中维护；每行保存都是独立可撤销操作。</p></div></div>
+          <div class="panel table-panel"><div class="table-scroll"><table class="dense-table"><thead><tr><th>玩家</th><th>角色</th><th>状态</th><th>房间</th><th>血量</th><th>武力</th><th>智力</th><th>体力</th><th>资源</th><th>操作</th></tr></thead><tbody id="players-body"></tbody></table></div></div>
+        </section>
+
+        <section id="tab-building" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">BUILDING INTELLIGENCE</span><h2>楼层总览</h2><p>房间卡可永久换位；玩家、尸体和栖息地随房间移动。</p></div><div class="heading-actions"><button id="swap-rooms" class="ghost-button" type="button">交换选中房间</button></div></div>
+          <div class="swap-bar"><select id="swap-room-a"></select><span>⇄</span><select id="swap-room-b"></select></div>
+          <div id="building-grid" class="building-grid"></div>
+        </section>
+
+        <section id="tab-events" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">EVENT CONTROL</span><h2>事件、死亡与公告</h2><p>私密事件先结算，公开信息必须再次确认发布。</p></div></div>
+          <div class="two-column">
+            <section class="panel"><div class="panel-title"><div><span class="eyebrow">RESOLUTION QUEUE</span><h3>待结算事件</h3></div></div><div id="event-queue" class="stack-list"></div></section>
+            <section class="panel"><div class="panel-title"><div><span class="eyebrow">DEATH REVIEW</span><h3>死亡与击杀奖励</h3></div></div><div id="death-review" class="stack-list"></div></section>
+          </div>
+          <div class="two-column">
+            <section class="panel"><div class="panel-title"><div><span class="eyebrow">PUBLIC QUEUE</span><h3>待发布公告</h3></div></div><div id="public-queue" class="stack-list"></div></section>
+            <section class="panel"><div class="panel-title"><div><span class="eyebrow">AUDIT LOG</span><h3>裁判日志</h3></div></div><div id="audit-log" class="audit-log"></div></section>
+          </div>
+        </section>
+
+        <section id="tab-history" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">RECOVERY & BRANCHES</span><h2>历史恢复</h2><p>可连续撤销/重做，或恢复到任意已保存节点。新操作不会删除旧分支。</p></div><div class="heading-actions"><button id="named-save" class="primary-button" type="button">保存到本机</button><button id="refresh-named-saves" class="ghost-button" type="button">刷新存档</button></div></div>
+          <div class="two-column"><section class="panel"><div class="panel-title"><h3>操作历史</h3></div><div id="history-list" class="stack-list"></div></section><section class="panel"><div class="panel-title"><h3>命名存档与分支</h3></div><div id="named-saves" class="stack-list"></div><div id="branch-list" class="stack-list"></div></section></div>
+        </section>
+
+        <section id="tab-reports" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">FINAL & EXPORT</span><h2>终局排名与导出</h2><p>裁判手排最终名次，系统生成奖励和两种战报。</p></div></div>
+          <div class="two-column">
+            <section class="panel"><div class="panel-title"><div><h3>最终排名</h3><span class="helper">使用箭头调整顺序</span></div><button id="init-ranking" class="ghost-button small" type="button">按当前状态生成</button></div><div id="ranking-list" class="ranking-list"></div></section>
+            <section class="panel export-panel"><div class="panel-title"><h3>保存与报告</h3></div><button id="export-json" class="primary-button full" type="button">导出完整JSON存档</button><label class="file-button">读取JSON存档<input id="import-json" type="file" accept=".json,application/json"></label><button id="export-csv" class="ghost-button full" type="button">导出CSV事件日志</button><button id="open-public-report" class="ghost-button full" type="button">打开公开战报</button><button id="open-private-report" class="ghost-button full" type="button">打开完整裁判报告</button></section>
+          </div>
+        </section>
+
+        <section id="tab-debug" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow danger-text">UNSAFE OPERATIONS</span><h2>Debug 全状态调试台</h2><p>所有修改会标记为Debug并进入历史。正式对局请关闭。</p></div><label class="switch-row danger-switch"><input id="debug-enabled" type="checkbox"><span>启用Debug</span></label></div>
+          <div id="debug-lock" class="debug-lock"><strong>Debug当前锁定</strong><p>启用后可直接修改完整状态、跳转阶段和单步执行事件。</p></div>
+          <div id="debug-content" class="hidden">
+            <section class="panel"><div class="panel-title"><h3>临时默认裁定</h3><span class="badge warning">待复核</span></div><div id="provisional-rulings" class="ruling-grid"></div></section>
+            <section class="panel"><div class="form-grid"><label>天数<input id="debug-day" type="number" min="1"></label><label>昼夜<select id="debug-phase"><option value="day">白天</option><option value="night">夜晚</option></select></label><label>流程节点<select id="debug-stage"><option value="daily">每日技能</option><option value="movement">移动录入</option><option value="interaction">楼层交互</option><option value="resolution">事件结算</option><option value="final">终局</option></select></label><label>指定骰点<input id="debug-die" type="number" min="1" max="6" value="6"></label></div><div class="button-row"><button id="debug-jump" class="danger-button" type="button">跳转状态</button><button id="debug-record-die" class="ghost-button" type="button">记录指定骰点</button><button id="debug-step-event" class="ghost-button" type="button">应用队列下一项</button></div></section>
+            <section class="panel"><div class="panel-title"><h3>完整状态JSON</h3><button id="debug-refresh-json" class="ghost-button small" type="button">从当前状态刷新</button></div><textarea id="debug-json" class="debug-json"></textarea><button id="debug-apply-json" class="danger-button" type="button">验证并应用JSON</button></section>
+          </div>
+        </section>
+
+        <section id="tab-rules" class="tab-panel">
+          <div class="page-heading"><div><span class="eyebrow">RULE REFERENCE</span><h2>规则速查</h2><p>数据来自白熊公司0.2与本次锁定裁定。</p></div><input id="rule-search" class="search-input" placeholder="搜索角色、楼层、技能或关键词"></div>
+          <div id="rule-cards" class="rule-grid"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script src="rules-data.js"></script>
+  <script src="rules-core.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
