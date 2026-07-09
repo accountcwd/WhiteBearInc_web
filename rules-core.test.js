@@ -191,13 +191,17 @@ test("第5天结束后地下室关闭", () => {
 
 test("公屏投影不含角色、位置、属性、凶手和私密事件", () => {
   const game = state(3);
-  game.publicQueue.push({ id: "a", type: "notice", text: "公开测试", published: false });
+  game.publicQueue.push({ id: "a", type: "notice", text: "公开测试，文本里即使出现 \"roleId\" 也不应误报", published: false });
   Core.publishAnnouncement(game, "a");
   const projection = Core.publicProjection(game);
   const check = Core.validatePublicProjection(projection);
   assert.equal(check.ok, true);
   assert.match(JSON.stringify(projection), /公开测试/);
-  assert.doesNotMatch(JSON.stringify(projection), /roleId|roomId|killerId/);
+  const leaked = Core.clone(projection);
+  leaked.players[0].roleId = "chairman";
+  const leakedCheck = Core.validatePublicProjection(leaked);
+  assert.equal(leakedCheck.ok, false);
+  assert.deepEqual(leakedCheck.forbidden, ["projection.players[0].roleId"]);
 });
 
 test("存档版本与规则版本校验", () => {
@@ -348,6 +352,36 @@ test("魔术师交换夜晚移动目的地并豁免当回合返巢检查", () =>
   Core.applyMovementPreview(game, preview);
   assert.equal(chairman.visitedHabitatDay, true);
   assert.equal(bodyguard.visitedHabitatDay, true);
+});
+
+test("魔术师交换目的地后会重新校验目标房间限制", () => {
+  const game = state(18);
+  const magician = game.players.find((player) => player.roleId === "magician");
+  const doctor = game.players.find((player) => player.roleId === "doctor");
+  const bodyguard = game.players.find((player) => player.roleId === "bodyguard");
+  const swap = Core.useSkill(game, magician.id, "magician-swap", { a: doctor.id, b: bodyguard.id });
+  assert.equal(swap.ok, true);
+  const preview = Core.previewMovements(game, [
+    { playerId: doctor.id, valid: true, action: { kind: "up" } },
+    { playerId: bodyguard.id, valid: true, action: { kind: "up" } }
+  ]);
+  const doctorPreview = preview.find((item) => item.playerId === doctor.id);
+  assert.equal(doctorPreview.ok, false);
+  assert.match(doctorPreview.reason, /交换后不可进入/);
+  assert.match(doctorPreview.reason, /CEO办公室/);
+});
+
+test("Debug强制应用无效电梯预览不会扣除体力", () => {
+  const game = state(2);
+  const chairman = game.players.find((player) => player.roleId === "chairman");
+  const beforeSta = chairman.stats.sta;
+  const preview = Core.previewMovements(game, [{ playerId: chairman.id, valid: true, action: { kind: "elevator", targetFloor: 99 } }]);
+  const item = preview.find((entry) => entry.playerId === chairman.id);
+  assert.equal(item.ok, false);
+  assert.equal(item.cost, 1);
+  Core.applyMovementPreview(game, preview);
+  assert.equal(chairman.stats.sta, beforeSta);
+  assert.equal(chairman.roomId, "ceo");
 });
 
 test("保镖不能攻击董事长，伤害过冯秉昊者不能再主动攻击他", () => {

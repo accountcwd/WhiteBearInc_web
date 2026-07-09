@@ -325,6 +325,17 @@
       [a.toFloor, b.toFloor] = [b.toFloor, a.toFloor];
       a.reason += "；目的地被空间魔术交换";
       b.reason += "；目的地被空间魔术交换";
+      for (const item of [a, b]) {
+        const player = getPlayer(state, item.playerId);
+        const targetRoom = getRoom(state, item.toRoomId);
+        if (!item.ok || !player || !targetRoom) continue;
+        const recheck = canEnterRoom(state, player, targetRoom, item.action ? item.action.kind : "magicSwap");
+        if (!recheck.ok) {
+          item.ok = false;
+          item.reason += `；交换后不可进入：${recheck.reason}`;
+          item.cost = 0;
+        }
+      }
       if (state.meta.phase === "night") {
         a.magicHabitatExempt = true;
         b.magicHabitatExempt = true;
@@ -338,7 +349,7 @@
     for (const item of preview) {
       const player = getPlayer(state, item.playerId);
       if (!player || !isActive(player)) continue;
-      if (item.cost > 0) player.stats.sta = Math.max(0, player.stats.sta - item.cost);
+      if (item.ok && item.cost > 0) player.stats.sta = Math.max(0, player.stats.sta - item.cost);
       if (item.ok) player.roomId = item.toRoomId;
       player.autoReturn = !!(item.ok && item.usedElevator);
       if (item.forced) player.autoReturn = false;
@@ -946,9 +957,29 @@
   }
 
   function validatePublicProjection(projection) {
-    const forbidden = ["roleId", "roomId", "stats", "habitats", "death", "killerId", "sourceId", "submissions", "events"];
-    const text = JSON.stringify(projection);
-    return { ok: !forbidden.some((key) => text.includes(`"${key}"`)), forbidden: forbidden.filter((key) => text.includes(`"${key}"`)) };
+    const forbidden = [];
+    const allowed = {
+      root: ["schema", "version", "generatedAt", "title", "day", "phase", "stage", "status", "timer", "players", "announcements"],
+      timer: ["running", "duration", "remaining", "endsAt"],
+      player: ["id", "name", "status"],
+      announcement: ["id", "type", "text", "publishedAt"]
+    };
+    const collectExtraKeys = (object, keys, path) => {
+      if (!object || typeof object !== "object" || Array.isArray(object)) {
+        forbidden.push(path);
+        return;
+      }
+      for (const key of Object.keys(object)) {
+        if (!keys.includes(key)) forbidden.push(`${path}.${key}`);
+      }
+    };
+    collectExtraKeys(projection, allowed.root, "projection");
+    if (projection && projection.timer != null) collectExtraKeys(projection.timer, allowed.timer, "projection.timer");
+    if (!Array.isArray(projection && projection.players)) forbidden.push("projection.players");
+    else projection.players.forEach((player, index) => collectExtraKeys(player, allowed.player, `projection.players[${index}]`));
+    if (!Array.isArray(projection && projection.announcements)) forbidden.push("projection.announcements");
+    else projection.announcements.forEach((item, index) => collectExtraKeys(item, allowed.announcement, `projection.announcements[${index}]`));
+    return { ok: forbidden.length === 0, forbidden };
   }
 
   function validateSave(save) {
