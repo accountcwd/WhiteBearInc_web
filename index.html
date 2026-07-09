@@ -78,6 +78,7 @@
           <button class="nav-item" data-tab="events"><span>05</span>事件与公告</button>
           <button class="nav-item" data-tab="history"><span>06</span>历史恢复</button>
           <button class="nav-item" data-tab="reports"><span>07</span>终局与导出</button>
+          <button class="nav-item" data-tab="demo"><span>LAB</span>测试演示</button>
           <button class="nav-item debug-nav" data-tab="debug"><span>DBG</span>Debug台</button>
           <button class="nav-item" data-tab="rules"><span>?</span>规则速查</button>
         </nav>
@@ -160,7 +161,7 @@
 
         <section id="tab-players" class="tab-panel">
           <div class="page-heading"><div><span class="eyebrow">PERSONNEL STATE</span><h2>玩家状态</h2><p>所有私密字段集中维护；每行保存都是独立可撤销操作。</p></div></div>
-          <div class="panel table-panel"><div class="table-scroll"><table class="dense-table"><thead><tr><th>玩家</th><th>角色</th><th>状态</th><th>房间</th><th>血量</th><th>武力</th><th>智力</th><th>体力</th><th>资源</th><th>操作</th></tr></thead><tbody id="players-body"></tbody></table></div></div>
+          <div class="panel table-panel"><div class="table-scroll"><table class="dense-table players-table"><thead><tr><th>玩家</th><th>角色</th><th>状态</th><th>房间</th><th>血量</th><th>武力</th><th>智力</th><th>体力</th><th>资源</th><th>操作</th></tr></thead><tbody id="players-body"></tbody></table></div></div>
         </section>
 
         <section id="tab-building" class="tab-panel">
@@ -192,6 +193,45 @@
             <section class="panel"><div class="panel-title"><div><h3>最终排名</h3><span class="helper">使用箭头调整顺序</span></div><button id="init-ranking" class="ghost-button small" type="button">按当前状态生成</button></div><div id="ranking-list" class="ranking-list"></div></section>
             <section class="panel export-panel"><div class="panel-title"><h3>保存与报告</h3></div><button id="export-json" class="primary-button full" type="button">导出完整JSON存档</button><label class="file-button">读取JSON存档<input id="import-json" type="file" accept=".json,application/json"></label><button id="export-csv" class="ghost-button full" type="button">导出CSV事件日志</button><button id="open-public-report" class="ghost-button full" type="button">打开公开战报</button><button id="open-private-report" class="ghost-button full" type="button">打开完整裁判报告</button></section>
           </div>
+        </section>
+
+        <section id="tab-demo" class="tab-panel">
+          <div class="page-heading">
+            <div><span class="eyebrow">TEST DRIVE</span><h2>测试演示模式</h2><p>给第一次使用的裁判熟悉完整流程，也可快速跑一遍沙盒局找BUG。演示操作可撤销，不会自动推送Git。</p></div>
+            <div class="heading-actions"><button id="demo-run-all" class="primary-button" type="button">一键跑完整演示</button><button id="demo-self-check" class="ghost-button" type="button">运行自检</button></div>
+          </div>
+          <div class="two-column">
+            <section class="panel">
+              <div class="panel-title"><div><span class="eyebrow">GUIDE</span><h3>裁判上手路线</h3></div><span id="demo-status" class="badge neutral">未开始</span></div>
+              <ol class="demo-steps">
+                <li><strong>创建演示局</strong><span>生成10人沙盒局，自动开启Debug，方便试错和撤销。</span></li>
+                <li><strong>载入行动</strong><span>进入第1天夜晚行动，并把规范行动文本填入回合控制。</span></li>
+                <li><strong>执行移动</strong><span>自动解析、生成移动预览并确认移动，随后查看私密讨论组。</span></li>
+                <li><strong>注入事件</strong><span>加入裁判备注、伤害和逃生事件，演示事件队列的应用/跳过/改判。</span></li>
+                <li><strong>发布公告</strong><span>把一条待发布公告推到玩家公屏，验证公屏不泄露私密字段。</span></li>
+                <li><strong>运行自检</strong><span>检查存档、公屏投影、玩家房间、栖息地、队列ID和历史节点。</span></li>
+              </ol>
+              <div class="button-row">
+                <button id="demo-create-game" class="ghost-button" type="button">1 创建演示局</button>
+                <button id="demo-load-actions" class="ghost-button" type="button">2 载入行动</button>
+                <button id="demo-run-movement" class="ghost-button" type="button">3 执行移动</button>
+                <button id="demo-inject-events" class="ghost-button" type="button">4 注入事件</button>
+                <button id="demo-publish" class="ghost-button" type="button">5 发布公告</button>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-title"><div><span class="eyebrow">CHECKS</span><h3>演示自检结果</h3></div></div>
+              <div id="demo-check-results" class="check-list"><p class="empty">尚未运行自检。</p></div>
+              <div class="demo-tip">
+                <strong>建议玩法：</strong>
+                <p>第一次培训时先“一键跑完整演示”，再让裁判手动撤销、重做、应用事件、编辑公告、打开玩家公屏。正式开局前刷新页面或创建新游戏即可离开演示沙盒。</p>
+              </div>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-title"><div><span class="eyebrow">SCRIPT</span><h3>演示行动文本</h3></div><button id="demo-copy-actions" class="ghost-button small" type="button">复制演示行动</button></div>
+            <pre id="demo-script" class="demo-script"></pre>
+          </section>
         </section>
 
         <section id="tab-debug" class="tab-panel">

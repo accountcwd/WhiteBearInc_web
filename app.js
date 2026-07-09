@@ -18,6 +18,7 @@
   let toastTimer = null;
   let setupRoster = [];
   let activeTab = "setup";
+  let demoChecks = [];
   let appData = { state: null, past: [], future: [], branches: [] };
 
   function toast(message, error) {
@@ -568,6 +569,181 @@
     $("#rule-cards").innerHTML = [...roomCards, ...roleCards].filter((card) => !query || card.search.toLowerCase().includes(query)).map((card) => card.html).join("");
   }
 
+  function demoRoster() {
+    return [
+      ["演示-董事长", "chairman"],
+      ["演示-程序员", "programmer"],
+      ["演示-清洁工", "cleaner"],
+      ["演示-魔术师", "magician"],
+      ["演示-保镖", "bodyguard"],
+      ["演示-游客", "tourist"],
+      ["演示-冯秉昊", "feng"],
+      ["演示-疯狂博士", "doctor"],
+      ["演示-图书管理员", "librarian"],
+      ["演示-额外员工", "extra_staff"]
+    ].map(([name, roleId], index) => ({ id: `demo${index + 1}`, name, roleId }));
+  }
+
+  function demoActionText() {
+    return [
+      "【演示-董事长 使用电梯前往 9层】",
+      "【演示-程序员 停留】",
+      "【演示-清洁工 使用电梯前往 7层】",
+      "【演示-魔术师 下楼】",
+      "【演示-保镖 下楼】",
+      "【演示-游客 停留】",
+      "【演示-冯秉昊 上楼】",
+      "【演示-疯狂博士 停留】",
+      "【演示-图书管理员 停留】",
+      "【演示-额外员工 上楼】"
+    ].join("\n");
+  }
+
+  function isDemoState(state) {
+    return !!(state && state.meta && state.meta.demo && state.meta.demo.enabled);
+  }
+
+  function markDemo(state, step) {
+    state.meta.demo = Object.assign({
+      enabled: true,
+      startedAt: new Date().toISOString(),
+      purpose: "裁判新手演示与回归测试"
+    }, state.meta.demo || {}, { step, updatedAt: new Date().toISOString() });
+  }
+
+  function renderDemo() {
+    const state = appData.state;
+    const status = $("#demo-status");
+    if (status) {
+      const step = isDemoState(state) ? state.meta.demo.step : null;
+      status.textContent = step ? `演示：${step}` : "未开始";
+      status.className = `badge ${step ? "success" : "neutral"}`;
+    }
+    const script = $("#demo-script");
+    if (script) script.textContent = demoActionText();
+    const results = $("#demo-check-results");
+    if (results) {
+      results.innerHTML = demoChecks.length ? demoChecks.map((item) => `
+        <div class="check-row ${item.ok ? "pass" : "fail"}"><strong>${item.ok ? "PASS" : "FAIL"}</strong><span>${esc(item.text)}</span></div>
+      `).join("") : `<p class="empty">尚未运行自检。</p>`;
+    }
+  }
+
+  function createDemoGame(force) {
+    if (appData.state && !force && !confirm("创建演示局会替换当前界面状态。建议先保存或导出当前局面。继续吗？")) return;
+    const previousBranches = appData.branches || [];
+    const branch = appData.state ? {
+      id: `branch-demo-${Date.now()}`,
+      createdAt: new Date().toISOString(),
+      from: "进入测试演示模式前",
+      snapshots: [{ label: "演示前状态", at: new Date().toISOString(), state: clone(appData.state) }]
+    } : null;
+    const state = Core.createInitialState(demoRoster(), { debug: true, title: "白熊公司 · 测试演示局" });
+    markDemo(state, "已创建沙盒局");
+    state.publicQueue.push({ id: `demo-pub-${Date.now()}`, type: "notice", text: "演示公告：发布后才会出现在玩家公屏。", createdAt: new Date().toISOString(), published: false });
+    state.events.push(Core.makeEvent("demo", "测试演示模式已创建10人沙盒局。", { debug: true }));
+    appData = { state, past: [], future: [], branches: branch ? [...previousBranches, branch].slice(-6) : previousBranches };
+    setupRoster = state.players.map((player) => ({ name: player.name, roleId: player.roleId }));
+    activeTab = "demo";
+    demoChecks = [];
+    persist();
+    renderAll();
+    toast("演示局已创建，可继续载入行动");
+  }
+
+  function ensureDemoGame() {
+    if (!isDemoState(appData.state)) createDemoGame(true);
+    return appData.state;
+  }
+
+  function loadDemoActions() {
+    const state = ensureDemoGame();
+    $("#action-input").value = demoActionText();
+    commit("演示：载入行动文本", (game) => {
+      if (game.meta.stage === "daily") Core.advancePhase(game);
+      game.meta.stage = "movement";
+      markDemo(game, "已载入行动文本");
+    }, true);
+    activeTab = "round";
+    renderAll();
+  }
+
+  function runDemoMovement() {
+    const state = ensureDemoGame();
+    if (!$("#action-input").value.trim()) $("#action-input").value = demoActionText();
+    const parsed = Core.parseActionText($("#action-input").value, state.players);
+    commit("演示：解析、预览并确认移动", (game) => {
+      if (game.meta.stage === "daily") Core.advancePhase(game);
+      game.round.submissions = parsed;
+      game.round.movementPreview = Core.previewMovements(game, parsed);
+      const blockers = game.round.movementPreview.filter((item) => !item.ok);
+      if (blockers.length) throw new Error(`演示行动存在无效移动：${blockers.map((item) => item.reason).join("；")}`);
+      Core.applyMovementPreview(game, game.round.movementPreview);
+      markDemo(game, "已完成移动与分组");
+    }, true);
+    activeTab = "round";
+  }
+
+  function injectDemoEvents() {
+    ensureDemoGame();
+    commit("演示：注入事件队列与公告", (game) => {
+      const doctor = game.players.find((player) => player.roleId === "doctor");
+      const tourist = game.players.find((player) => player.roleId === "tourist");
+      Core.queueEvent(game, { kind: "note", text: "演示备注：裁判可以重排、跳过或填写改判原因。", payload: { demo: true } });
+      if (doctor) Core.queueEvent(game, { kind: "damage", text: "演示伤害：疯狂博士受到1点测试伤害", payload: { targetId: doctor.id, amount: 1, cause: "演示测试伤害" } });
+      if (tourist) Core.queueEvent(game, { kind: "escape", text: "演示逃生：游客完成测试逃生", payload: { playerId: tourist.id, cause: "演示外援成功" } });
+      game.publicQueue.push({ id: `demo-pub-${Date.now()}-2`, type: "notice", text: "演示更正公告：若裁判改判，只追加更正，不伪装撤回。", createdAt: new Date().toISOString(), published: false });
+      game.meta.stage = "resolution";
+      markDemo(game, "已注入事件队列");
+    }, true);
+    activeTab = "events";
+  }
+
+  function publishDemoAnnouncement() {
+    ensureDemoGame();
+    commit("演示：发布第一条待公开公告", (game) => {
+      const next = game.publicQueue.find((item) => !item.published);
+      if (!next) throw new Error("没有待发布公告");
+      const result = Core.publishAnnouncement(game, next.id);
+      if (!result.ok) throw new Error(result.reason);
+      markDemo(game, "已发布公告");
+    }, true);
+    activeTab = "events";
+  }
+
+  function runDemoChecks() {
+    const state = appData.state;
+    const checks = [];
+    const add = (ok, text) => checks.push({ ok: !!ok, text });
+    add(!!state, "存在当前对局状态");
+    if (state) {
+      add(isDemoState(state), "当前对局标记为测试演示模式");
+      add(Core.validateSave(state).ok, "存档版本和规则版本可通过校验");
+      const projectionCheck = Core.validatePublicProjection(Core.publicProjection(state));
+      add(projectionCheck.ok, projectionCheck.ok ? "公屏投影不含私密字段" : `公屏投影泄漏：${projectionCheck.forbidden.join("、")}`);
+      add(new Set(state.players.map((player) => player.name)).size === state.players.length, "玩家名唯一");
+      add(state.players.every((player) => !!Core.getRoom(state, player.roomId)), "所有玩家都位于有效房间");
+      add(state.players.every((player) => player.habitats.every((roomId) => !!Core.getRoom(state, roomId))), "所有栖息地均为有效房间");
+      add(new Set(state.round.eventQueue.map((item) => item.id)).size === state.round.eventQueue.length, "事件队列ID唯一");
+      add(appData.past.length > 0 || state.events.some((event) => event.type === "demo"), "演示操作已进入历史或审计日志");
+    }
+    demoChecks = checks;
+    renderDemo();
+    toast(checks.every((item) => item.ok) ? "演示自检通过" : "演示自检发现异常", !checks.every((item) => item.ok));
+    return checks.every((item) => item.ok);
+  }
+
+  function runFullDemo() {
+    createDemoGame(true);
+    $("#action-input").value = demoActionText();
+    runDemoMovement();
+    injectDemoEvents();
+    publishDemoAnnouncement();
+    runDemoChecks();
+    activeTab = "demo";
+    renderAll();
+  }
+
   function renderAll() {
     renderHeader();
     populateCommonSelects();
@@ -577,6 +753,7 @@
     renderEvents();
     renderHistory();
     renderReports();
+    renderDemo();
     renderDebug();
     renderRules();
     switchTab(activeTab);
@@ -1074,6 +1251,14 @@
     $("#export-csv").addEventListener("click", exportCsv);
     $("#open-public-report").addEventListener("click", () => openReport(false));
     $("#open-private-report").addEventListener("click", () => openReport(true));
+    $("#demo-create-game").addEventListener("click", () => createDemoGame(false));
+    $("#demo-load-actions").addEventListener("click", loadDemoActions);
+    $("#demo-run-movement").addEventListener("click", runDemoMovement);
+    $("#demo-inject-events").addEventListener("click", injectDemoEvents);
+    $("#demo-publish").addEventListener("click", publishDemoAnnouncement);
+    $("#demo-self-check").addEventListener("click", runDemoChecks);
+    $("#demo-run-all").addEventListener("click", runFullDemo);
+    $("#demo-copy-actions").addEventListener("click", () => copyText(demoActionText(), "演示行动已复制"));
     $("#debug-enabled").addEventListener("change", (event) => {
       if (!appData.state) { event.target.checked = false; return toast("请先创建游戏", true); }
       if (event.target.checked && !confirm("Debug允许直接修改完整状态。所有操作会留痕，但正式对局可能被改变。继续吗？")) { event.target.checked = false; return; }
