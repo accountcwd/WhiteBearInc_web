@@ -120,6 +120,7 @@
         status: "running",
         debug: !!opts.debug,
         initialSetupPending: true,
+        dayCycle: { dayAction: "system", nightAction: "pending" },
         matchStartedAt: now()
       },
       settings: {
@@ -139,8 +140,22 @@
     };
     state.players = roster.map((entry, index) => createPlayer(entry, index, rooms));
     const variantNote = state.players.length === 18 ? "" : "（人数变体局）";
-    state.events.push(makeEvent("game-start", `游戏建立：${state.players.length}名玩家${variantNote}。第1天白天视为全员在栖息地，先处理每日技能，再进入夜晚行动。`));
+    state.events.push(makeEvent("game-start", `游戏建立：${state.players.length}名玩家${variantNote}。每天包含白天、夜晚两个完整行动回合，夜晚结束后才执行日末检查。`));
+    state.events.push(makeEvent("system-round", "第1天白天行动回合（系统）：全员在各自栖息地停留，已计入本日栖息地访问。"));
     return state;
+  }
+
+  function actionRoundStatus(state) {
+    if (state && state.meta && state.meta.dayCycle) return clone(state.meta.dayCycle);
+    if (!state || !state.meta) return { dayAction: "pending", nightAction: "pending" };
+    if (state.meta.initialSetupPending) return { dayAction: "system", nightAction: "pending" };
+    if (state.meta.phase === "night") return { dayAction: "completed", nightAction: "active" };
+    return { dayAction: state.meta.stage === "daily" ? "pending" : "active", nightAction: "pending" };
+  }
+
+  function ensureDayCycle(state) {
+    if (!state.meta.dayCycle) state.meta.dayCycle = actionRoundStatus(state);
+    return state.meta.dayCycle;
   }
 
   function emptyRound() {
@@ -148,6 +163,7 @@
       submissions: [],
       movementPreview: [],
       movementApplied: false,
+      interactionComplete: false,
       usedFloorEffects: {},
       elevatorBlockedBy: null,
       destinationSwaps: [],
@@ -216,13 +232,15 @@
       } else if (!seen.has(player.id)) {
         results.push({
           id: uid("sub"),
-          raw: "",
+          raw: "系统：未提交，默认挂机停留",
           playerId: player.id,
           playerName: player.name,
-          action: null,
-          valid: false,
+          action: { kind: "stay" },
+          valid: true,
           missing: true,
-          issues: ["缺少行动"]
+          defaulted: true,
+          system: true,
+          issues: ["未提交行动，系统默认挂机停留"]
         });
       }
     }
@@ -827,6 +845,9 @@
   }
 
   function endDay(state) {
+    if (!state || state.meta.phase !== "night" || state.meta.stage !== "resolution") {
+      throw new Error("只有夜晚行动回合完成事件结算后才能执行日末检查");
+    }
     const summary = [];
     for (const player of state.players.filter(isActive)) {
       if (!player.visitedHabitatDay) {
@@ -868,37 +889,50 @@
     state.settings.dismissal = null;
     state.meta.phase = "day";
     state.meta.stage = "daily";
+    state.meta.dayCycle = { dayAction: "pending", nightAction: "pending" };
     state.round = emptyRound();
     expireStatuses(state);
     return summary;
   }
 
   function advancePhase(state) {
+    const cycle = ensureDayCycle(state);
     if (state.meta.stage === "daily") {
       if (state.meta.initialSetupPending) {
         state.meta.initialSetupPending = false;
         state.meta.phase = "night";
         state.meta.stage = "movement";
+        cycle.dayAction = "system";
+        cycle.nightAction = "active";
         state.round = emptyRound();
         expireStatuses(state);
-        state.events.push(makeEvent("phase", "第1天白天视为全员在栖息地；每日技能阶段结束，进入第1天夜晚行动。"));
+        state.events.push(makeEvent("phase", "第1天白天系统行动已完成；每日技能阶段结束，进入第1天夜晚行动回合。"));
         return { endedDay: false, initialSetup: true };
       }
       state.meta.stage = "movement";
+      cycle.dayAction = "active";
+      cycle.nightAction = "pending";
       state.round = emptyRound();
-      state.events.push(makeEvent("phase", `进入第${state.meta.day}天白天行动。`));
+      state.events.push(makeEvent("phase", `进入第${state.meta.day}天白天行动回合。`));
       return { endedDay: false, dailyCompleted: true };
     }
+    if (state.meta.stage !== "resolution") {
+      throw new Error(`第${state.meta.day}天${state.meta.phase === "day" ? "白天" : "夜晚"}行动回合尚未完成事件结算，不能推进`);
+    }
     if (state.meta.phase === "day") {
+      cycle.dayAction = "completed";
+      cycle.nightAction = "active";
       state.meta.phase = "night";
       state.meta.stage = "movement";
       state.round = emptyRound();
       expireStatuses(state);
-      state.events.push(makeEvent("phase", `进入第${state.meta.day}天夜晚。`));
-      return { endedDay: false };
+      state.events.push(makeEvent("phase", `第${state.meta.day}天白天行动回合已完成；进入夜晚行动回合。`));
+      return { endedDay: false, completedRound: "day", nextRound: "night" };
     }
+    cycle.nightAction = "completed";
+    state.events.push(makeEvent("phase", `第${state.meta.day}天夜晚行动回合已完成；开始日末返巢与体力检查。`));
     const summary = endDay(state);
-    return { endedDay: true, summary };
+    return { endedDay: true, completedRound: "night", summary };
   }
 
   function queueEvent(state, event) {
@@ -1028,6 +1062,7 @@
     roomAtFloor,
     effectiveFloor,
     activeInBuilding,
+    actionRoundStatus,
     isRoomDisabled,
     makeEvent,
     roundIndex

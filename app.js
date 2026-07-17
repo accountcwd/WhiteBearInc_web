@@ -3,9 +3,12 @@
 
   const Rules = window.WhiteBearRules;
   const Core = window.WhiteBearCore;
+  const Workflow = window.WhiteBearWorkflow;
   const STORAGE_KEY = "whitebear-console-v1";
   const PUBLIC_KEY = "whitebear-public-v1";
   const NAMED_KEY = "whitebear-named-saves-v1";
+  const GUIDE_KEY = "whitebear-guide-seen-v1";
+  const DIRECTOR_COLLAPSE_KEY = "whitebear-director-collapsed-v1";
   const MAX_HISTORY = 160;
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
@@ -19,6 +22,7 @@
   let setupRoster = [];
   let activeTab = "setup";
   let demoChecks = [];
+  let directorCollapsed = false;
   let appData = { state: null, past: [], future: [], branches: [] };
 
   function toast(message, error) {
@@ -30,6 +34,25 @@
     toastTimer = setTimeout(() => { el.className = "toast"; }, 2800);
   }
 
+  function setDirectorCollapsed(collapsed, remember = true) {
+    directorCollapsed = !!collapsed;
+    const root = $("#director-console");
+    const button = $("#director-collapse");
+    if (!root || !button) return;
+    root.classList.toggle("is-collapsed", directorCollapsed);
+    button.textContent = directorCollapsed ? "展开导演台" : "收起导演台";
+    button.setAttribute("aria-expanded", String(!directorCollapsed));
+    button.title = directorCollapsed ? "展开现场导演台" : "收起现场导演台";
+    if (remember) {
+      try { localStorage.setItem(DIRECTOR_COLLAPSE_KEY, directorCollapsed ? "1" : "0"); } catch (_) {}
+    }
+  }
+
+  function restoreDirectorCollapse() {
+    try { directorCollapsed = localStorage.getItem(DIRECTOR_COLLAPSE_KEY) === "1"; } catch (_) {}
+    setDirectorCollapsed(directorCollapsed, false);
+  }
+
   function formatTime(seconds) {
     const safe = Math.max(0, Number(seconds) || 0);
     return `${String(Math.floor(safe / 60)).padStart(2, "0")}:${String(Math.floor(safe % 60)).padStart(2, "0")}`;
@@ -37,6 +60,10 @@
 
   function phaseLabel(phase) {
     return phase === "day" ? "白天" : "夜晚";
+  }
+
+  function actionRoundLabel(phase) {
+    return phase === "day" ? "白天行动回合" : "夜晚行动回合";
   }
 
   function stageLabel(stage) {
@@ -78,11 +105,27 @@
   function renderPublic(projection) {
     if (!projection) {
       $("#public-phase").textContent = "等待裁判后台连接";
+      $("#public-stage-name").textContent = "现场指引";
+      $("#public-instruction").textContent = "等待裁判指示";
+      $("#public-stage-detail").textContent = "裁判连接后会在此显示本阶段的公开说明。";
+      $("#public-next-step").textContent = "等待裁判开启流程";
+      $("#public-timer-caption").textContent = "本阶段剩余";
+      $("#public-flow-caption").textContent = "所有公开提示都会在这里同步更新。";
+      $("#public-flow").innerHTML = `<li class="active"><span>1</span><div><strong>等待裁判开启</strong><small>请留意现场指示</small></div></li>`;
       return;
     }
+    const flow = Workflow.publicFlow(projection.stage, projection.phase, projection.day);
     $("#public-title").textContent = projection.title || "白熊公司";
-    $("#public-phase").textContent = `第${projection.day}天 · ${phaseLabel(projection.phase)} · ${stageLabel(projection.stage)}`;
+    $("#public-phase").textContent = `第${projection.day}天 · ${actionRoundLabel(projection.phase)} · ${stageLabel(projection.stage)}`;
+    $("#public-stage-name").textContent = flow.name;
+    $("#public-instruction").textContent = Workflow.publicInstruction(projection.stage, projection.phase, projection.day);
+    $("#public-stage-detail").textContent = flow.detail;
+    $("#public-next-step").textContent = flow.next;
+    $("#public-flow-caption").textContent = `当前：${flow.name}。${flow.detail}`;
     $("#public-timer").textContent = formatTime(calculatedTimer(projection.timer));
+    $("#public-timer-caption").textContent = projection.timer && projection.timer.running ? "本阶段剩余" : "计时等待裁判开始";
+    $("#public-flow").innerHTML = flow.steps.map((item, index) => `
+      <li class="${esc(item.status)}"><span>${index + 1}</span><div><strong>${esc(item.title)}</strong><small>${esc(item.detail)}</small></div></li>`).join("");
     const alive = projection.players.filter((player) => player.status === "alive");
     const dead = projection.players.filter((player) => player.status === "dead");
     const escaped = projection.players.filter((player) => player.status === "escaped");
@@ -223,6 +266,7 @@
       </tr>`;
     }).join("");
     checkRoster();
+    if ($("#director-console")) renderDirector();
   }
 
   function syncSetupRoster() {
@@ -254,6 +298,15 @@
     return !issues.length;
   }
 
+  function isSetupRosterReady() {
+    const names = setupRoster.map((item) => String(item.name || "").trim());
+    const roles = setupRoster.map((item) => item.roleId);
+    const debug = $("#setup-debug").checked;
+    if (!setupRoster.length || names.some((name) => !name) || new Set(names).size !== names.length) return false;
+    const uniqueRoles = roles.filter((roleId) => !(Rules.roleById[roleId] && Rules.roleById[roleId].allowDuplicate));
+    return debug || new Set(uniqueRoles).size === uniqueRoles.length;
+  }
+
   function createGame() {
     syncSetupRoster();
     if (!checkRoster()) return toast("请先修正玩家与角色映射", true);
@@ -268,9 +321,10 @@
       state.timer = { running: false, duration: minutes * 60, remaining: minutes * 60, endsAt: null };
       appData = { state, past: [], future: [], branches: [] };
       activeTab = "round";
+      $("#action-input").value = "";
       persist();
       renderAll();
-      toast("游戏已创建：先处理第1天每日技能，再推进到夜晚行动");
+      toast("游戏已创建：第1天白天已系统停留；确认每日技能后进入夜晚行动回合");
     } catch (error) {
       toast(error.message, true);
     }
@@ -278,7 +332,7 @@
 
   function renderHeader() {
     const state = appData.state;
-    $("#session-phase").textContent = state ? `第${state.meta.day}天 · ${phaseLabel(state.meta.phase)}` : "尚未开局";
+    $("#session-phase").textContent = state ? `第${state.meta.day}天 · ${actionRoundLabel(state.meta.phase)}` : "尚未开局";
     $("#session-stage").textContent = state ? stageLabel(state.meta.stage) : "SETUP";
     $("#judge-timer").textContent = formatTime(state ? calculatedTimer(state.timer) : 300);
     $("#undo-button").disabled = !appData.past.length;
@@ -286,6 +340,150 @@
     $("#timer-toggle").disabled = !state;
     $("#timer-reset").disabled = !state;
     $("#timer-toggle").textContent = state && state.timer.running ? "暂停计时" : "开始计时";
+  }
+
+  function renderGuide() {
+    const state = appData.state;
+    const enter = $("#guide-enter-tool");
+    const once = $("#guide-enter-once");
+    if (state) {
+      $("#guide-current-state").textContent = `当前已有对局：${state.meta.title} · 第${state.meta.day}天${actionRoundLabel(state.meta.phase)} · ${stageLabel(state.meta.stage)}。`;
+      enter.textContent = "已了解，继续当前对局";
+      once.textContent = "暂时返回对局，下次仍显示";
+    } else {
+      $("#guide-current-state").textContent = "当前尚未创建对局；开始使用后会进入开局设置。";
+      enter.textContent = "已了解，进入开局设置";
+      once.textContent = "暂时进入，下次仍显示";
+    }
+  }
+
+  function enterToolFromGuide(remember) {
+    try {
+      if (remember) localStorage.setItem(GUIDE_KEY, "1");
+      else localStorage.removeItem(GUIDE_KEY);
+    } catch (_) {}
+    navigateTo(appData.state ? "round" : "setup", appData.state ? "#tab-round" : "#tab-setup");
+  }
+
+  function openDemoFromGuide() {
+    navigateTo("demo", "#tab-demo");
+    toast("建议先一键跑完整演示，再创建演示局手动练习");
+  }
+
+  function renderDirector() {
+    const state = appData.state;
+    const model = Workflow.buildDirectorModel(state, {
+      setupReady: isSetupRosterReady(),
+      setupRosterCount: setupRoster.length,
+      actionInputHasText: !!($("#action-input").value || "").trim(),
+      timerRemaining: state ? calculatedTimer(state.timer) : null
+    });
+    const strategic = Workflow.buildStrategicSnapshot(state);
+    const root = $("#director-console");
+    root.dataset.tone = model.tone || "active";
+    $("#director-kicker").textContent = model.kicker;
+    $("#director-stage-badge").textContent = state ? stageLabel(state.meta.stage) : "SETUP";
+    $("#director-stage-badge").className = `badge ${model.tone === "danger" ? "danger" : model.tone === "warning" ? "warning" : model.tone === "active" ? "success" : "neutral"}`;
+    $("#director-title").textContent = model.title;
+    $("#director-compact-kicker").textContent = `${model.kicker} · ${state ? phaseLabel(state.meta.phase) : "开局准备"}`;
+    $("#director-compact-title").textContent = model.title;
+    $("#director-summary").textContent = model.summary;
+    $("#director-remaining").textContent = model.remaining;
+    $("#director-progress-text").textContent = `${model.completed} / ${model.total}`;
+    $("#director-progress-bar").style.width = `${model.progress}%`;
+    const hasPendingDeath = !!(state && state.pendingDeaths.some((item) => !item.rewardResolved));
+    const strategicAlerts = strategic.alerts.filter((item) => !(hasPendingDeath && item.title.includes("死亡"))).slice(0, 2);
+    const directorAlerts = model.alerts.concat(strategicAlerts.map((item) => ({ tone: item.tone, text: `${item.title}：${item.detail}` })));
+    $("#director-alerts").innerHTML = directorAlerts.length ? directorAlerts.map((item) => `
+      <div class="director-alert ${esc(item.tone)}"><span>${item.tone === "danger" ? "!" : "i"}</span><strong>${esc(item.text)}</strong></div>`).join("") : "";
+    $("#director-task-list").innerHTML = model.tasks.map((item, index) => `
+      <li class="director-task ${esc(item.status)}">
+        <span class="director-task-marker">${item.status === "done" ? "✓" : item.status === "blocked" ? "!" : index + 1}</span>
+        <div><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p></div>
+        ${item.action && item.status !== "pending" ? `<button class="director-task-action" data-director-action="${esc(item.action)}" type="button">${esc(item.actionLabel)}</button>` : ""}
+      </li>`).join("");
+    const primary = $("#director-primary");
+    primary.textContent = model.primary.label;
+    primary.dataset.directorAction = model.primary.action;
+    const secondary = $("#director-secondary");
+    if (model.secondary) {
+      secondary.classList.remove("hidden");
+      secondary.textContent = model.secondary.label;
+      secondary.dataset.directorAction = model.secondary.action;
+    } else {
+      secondary.classList.add("hidden");
+      secondary.dataset.directorAction = "";
+    }
+    $("#director-vitals").innerHTML = strategic.metrics.map((item) => `
+      <article class="director-vital ${esc(item.tone)}">
+        <span>${esc(item.label)}</span><strong>${esc(item.value)}</strong><small>${esc(item.detail)}</small>
+      </article>`).join("");
+  }
+
+  function navigateTo(tab, selector, focus) {
+    switchTab(tab);
+    requestAnimationFrame(() => {
+      const target = selector ? $(selector) : $(`#tab-${tab}`);
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (focus && typeof target.focus === "function") target.focus();
+    });
+  }
+
+  function enterResolution() {
+    if (!appData.state) return toast("请先创建游戏", true);
+    const count = (appData.state.round.eventQueue || []).filter((item) => !item.skipped).length;
+    const promptText = count
+      ? `确认所有楼层交互均已录入，并开始结算 ${count} 项事件？该操作可撤销。`
+      : "确认本阶段没有其他楼层交互，并进入空队列结算？该操作可撤销。";
+    if (!confirm(promptText)) return;
+    activeTab = "events";
+    commit("确认交互录入完成，进入事件结算", (state) => {
+      state.round.interactionComplete = true;
+      state.meta.stage = "resolution";
+    });
+  }
+
+  function runDirectorAction(action) {
+    if (!action) return;
+    const actions = {
+      "open-setup": () => navigateTo("setup", "#tab-setup"),
+      "open-demo": () => navigateTo("demo", "#tab-demo"),
+      "open-skills": () => navigateTo("round", "#skill-panel"),
+      "focus-actions": () => navigateTo("round", "#action-input", true),
+      "open-review": () => navigateTo("round", "#movement-review-panel"),
+      "open-interactions": () => navigateTo("round", "#interaction-panel"),
+      "open-players": () => navigateTo("players", "#tab-players"),
+      "open-public": () => $("#open-public").click(),
+      "open-events": () => navigateTo("events", "#tab-events"),
+      "open-death-review": () => navigateTo("events", "#death-review-panel"),
+      "open-public-queue": () => navigateTo("events", "#public-queue-panel"),
+      "open-debug": () => navigateTo("debug", "#tab-debug"),
+      "open-history": () => navigateTo("history", "#tab-history"),
+      "open-reports": () => navigateTo("reports", "#tab-reports"),
+      "copy-template": actionTemplate,
+      "create-game": createGame,
+      "parse-actions": parseActions,
+      "preview-movement": previewMovement,
+      "apply-movement": applyMovement,
+      "enter-resolution": enterResolution,
+      "advance-phase": advancePhase,
+      "apply-next-event": () => {
+        if (!appData.state) return toast("请先创建游戏", true);
+        const death = appData.state.pendingDeaths.find((item) => !item.rewardResolved);
+        if (death) return navigateTo("events", "#death-review-panel");
+        const next = appData.state.round.eventQueue.find((item) => !item.applied && !item.skipped);
+        if (!next) return toast("事件队列已经结清", true);
+        applyQueueEvent(next.id);
+      },
+      "prepare-ranking": () => {
+        navigateTo("reports", "#ranking-list");
+        if (appData.state && !appData.state.ranking.length) initRanking();
+      }
+    };
+    const handler = actions[action];
+    if (handler) handler();
+    else toast(`未知导演台操作：${action}`, true);
   }
 
   function optionPlayers(state, selected, includeNone) {
@@ -298,26 +496,91 @@
     return state.rooms.slice().sort((a, b) => b.currentFloor - a.currentFloor).map((room) => `<option value="${prefix || ""}${room.id}"${`${prefix || ""}${room.id}` === selected ? " selected" : ""}>${room.currentFloor}层 · ${esc(Rules.roomById[room.id].name)}</option>`).join("");
   }
 
+  const skillDefs = [
+    { value: "chairman-dismiss", label: "董事长 · 解雇", roleId: "chairman", targetA: "none", targetB: "room", placeholder: "可填 floor:7 按数字楼层；留空则按目标房间", helper: "目标B限定为房间；参数可填 floor:7 来按当前数字楼层解雇。" },
+    { value: "programmer-stop", label: "程序员 · 停止使用", roleId: "programmer", targetA: "none", targetB: "none", placeholder: "无需参数", helper: "无需目标：支付1体力，本回合停止其他人使用电梯。" },
+    { value: "magician-swap", label: "魔术师 · 交换目的地", roleId: "magician", targetA: "playerOther", targetB: "playerOther", placeholder: "无需参数", helper: "目标A与目标B限定为两名不同玩家，交换他们下回合移动目的地。" },
+    { value: "ghost-hide", label: "鬼魂 · 隐身", roleId: "ghost", targetA: "none", targetB: "none", placeholder: "无需参数", helper: "无需目标：支付1体力，在当前房间隐身。" },
+    { value: "minister-shift", label: "孙部长 · 换岗", roleId: "minister", targetA: "none", targetB: "room", placeholder: "无需参数", helper: "目标B限定为房间：将主栖息地换到该房间。" },
+    { value: "clown-copy", label: "小丑 · 复制属性", roleId: "clown", targetA: "playerOther", targetB: "none", placeholder: "str 或 int", helper: "目标A限定为玩家；参数填 str 复制武力，填 int 复制智力。" },
+    { value: "trickster-swap", label: "捣蛋鬼 · 交换房间", roleId: "trickster", targetA: "room", targetB: "room", placeholder: "无需参数", helper: "目标A与目标B限定为两个不同房间，整张房间卡交换位置。" },
+    { value: "set-second-habitat", label: "钥匙 · 设置第二栖息地", targetA: "none", targetB: "room", placeholder: "无需参数", helper: "仅在发动者集齐钥匙后可用；目标B限定为房间。" }
+  ];
+
+  function actorHasRoleSkill(player, roleId) {
+    return !!player && ((!player.skills.nativeMuted && player.roleId === roleId) || player.skills.stolenRoleId === roleId);
+  }
+
+  function availableSkillDefs(state, actorId) {
+    const actor = state && Core.getPlayer(state, actorId);
+    return skillDefs.filter((def) => {
+      if (!actor) return true;
+      if (def.value === "set-second-habitat") return actor.items.keyReady;
+      return def.roleId && actorHasRoleSkill(actor, def.roleId);
+    });
+  }
+
+  function targetOptions(state, type, selected, actorId, prefix) {
+    if (!state || type === "none") return `<option value="">无需选择</option>`;
+    if (type === "room") return `<option value="">选择房间</option>${optionRooms(state, selected, prefix || "r:")}`;
+    const exclude = new Set([actorId]);
+    const targetA = $("#skill-target-a");
+    if (prefix === "p:" && targetA && targetA.value) exclude.add(targetA.value.replace(/^p:/, ""));
+    const players = state.players.filter((player) => player.status === "alive" && (type !== "playerOther" || !exclude.has(player.id)));
+    return `<option value="">选择玩家</option>${players.map((player) => {
+      const value = `${prefix || ""}${player.id}`;
+      return `<option value="${value}"${value === selected ? " selected" : ""}>${esc(player.name)} · ${esc(Rules.roleById[player.roleId].name)}</option>`;
+    }).join("")}`;
+  }
+
+  function renderSkillControls() {
+    const state = appData.state;
+    const actorEl = $("#skill-actor");
+    const skillEl = $("#skill-kind");
+    const targetAEl = $("#skill-target-a");
+    const targetBEl = $("#skill-target-b");
+    const valueEl = $("#skill-value");
+    if (!actorEl || !skillEl || !targetAEl || !targetBEl || !valueEl) return;
+    if (!state) {
+      actorEl.innerHTML = "";
+      skillEl.innerHTML = "";
+      targetAEl.innerHTML = "";
+      targetBEl.innerHTML = "";
+      valueEl.placeholder = "楼层、属性或模式";
+      valueEl.disabled = true;
+      $("#skill-helper").textContent = "创建对局后可使用技能动作。";
+      return;
+    }
+    const actorSelected = actorEl.value || "";
+    actorEl.innerHTML = optionPlayers(state, actorSelected, true);
+    const actorId = actorEl.value;
+    const defs = availableSkillDefs(state, actorId);
+    const previousSkill = skillEl.value;
+    skillEl.innerHTML = defs.length
+      ? defs.map((def) => `<option value="${def.value}"${def.value === previousSkill ? " selected" : ""}>${esc(def.label)}</option>`).join("")
+      : `<option value="">该角色当前无可用技能</option>`;
+    if (defs.length && !defs.some((def) => def.value === skillEl.value)) skillEl.value = defs[0].value;
+    const def = defs.find((item) => item.value === skillEl.value);
+    targetAEl.innerHTML = targetOptions(state, def ? def.targetA : "none", targetAEl.value, actorId, def && def.targetA === "room" ? "r:" : "");
+    targetBEl.innerHTML = targetOptions(state, def ? def.targetB : "none", targetBEl.value, actorId, def && def.targetB === "playerOther" ? "p:" : "r:");
+    targetAEl.disabled = !def || def.targetA === "none";
+    targetBEl.disabled = !def || def.targetB === "none";
+    valueEl.disabled = !def || ["programmer-stop", "magician-swap", "ghost-hide", "minister-shift", "trickster-swap", "set-second-habitat"].includes(def.value);
+    valueEl.placeholder = def ? def.placeholder : "无可用技能";
+    if (!def || valueEl.disabled) valueEl.value = "";
+    else if (def.value === "clown-copy" && !["str", "int"].includes(valueEl.value.trim())) valueEl.value = "str";
+    else if (def.value === "chairman-dismiss" && valueEl.value && !valueEl.value.trim().startsWith("floor:")) valueEl.value = "";
+    $("#skill-helper").textContent = def ? def.helper : "该角色当前没有可直接发动的技能；若需改判可使用裁判事件或Debug。";
+  }
+
   function populateCommonSelects() {
     const state = appData.state;
     const playerOptions = optionPlayers(state, "", true);
-    ["#skill-actor", "#skill-target-a", "#manual-event-target", "#manual-event-source"].forEach((selector) => {
+    ["#manual-event-target", "#manual-event-source"].forEach((selector) => {
       const el = $(selector);
       if (el) el.innerHTML = playerOptions;
     });
-    const b = $("#skill-target-b");
-    if (b && state) b.innerHTML = `<option value="">无 / 请选择</option><optgroup label="玩家">${state.players.map((player) => `<option value="p:${player.id}">${esc(player.name)}</option>`).join("")}</optgroup><optgroup label="房间">${optionRooms(state, "", "r:")}</optgroup>`;
-    const skill = $("#skill-kind");
-    if (skill) skill.innerHTML = [
-      ["chairman-dismiss", "董事长 · 解雇"],
-      ["programmer-stop", "程序员 · 停止使用"],
-      ["magician-swap", "魔术师 · 交换目的地"],
-      ["ghost-hide", "鬼魂 · 隐身"],
-      ["minister-shift", "孙部长 · 换岗"],
-      ["clown-copy", "小丑 · 复制属性"],
-      ["trickster-swap", "捣蛋鬼 · 交换房间"],
-      ["set-second-habitat", "钥匙 · 设置第二栖息地"]
-    ].map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
+    renderSkillControls();
     const a = $("#swap-room-a");
     const c = $("#swap-room-b");
     if (a && c && state) {
@@ -329,19 +592,42 @@
   function renderStepper() {
     const state = appData.state;
     const steps = [
-      ["daily", "01", "每日技能"],
-      ["movement", "02", "行动与移动"],
-      ["interaction", "03", "讨论与交互"],
-      ["resolution", "04", "事件结算"],
-      ["final", "05", "日末 / 终局"]
+      ["movement", "A", "行动解析与移动"],
+      ["interaction", "B", "讨论与楼层交互"],
+      ["resolution", "C", "事件、死亡与公告"]
     ];
     $("#round-stepper").innerHTML = steps.map(([id, no, name]) => `<div class="step${state && state.meta.stage === id ? " active" : ""}"><span>${no}</span><strong>${name}</strong></div>`).join("");
   }
 
+  function renderDayCycle() {
+    const root = $("#day-cycle");
+    const state = appData.state;
+    if (!state) {
+      root.innerHTML = `<p class="empty">创建游戏后显示“白天行动 → 夜晚行动 → 日末检查”周期。</p>`;
+      return;
+    }
+    const cycle = Core.actionRoundStatus(state);
+    const skillStatus = state.meta.stage === "daily" ? "current" : "done";
+    const unresolvedEvents = (state.round.eventQueue || []).some((item) => !item.applied && !item.skipped);
+    const unresolvedDeaths = (state.pendingDeaths || []).some((item) => !item.rewardResolved);
+    const unpublished = (state.publicQueue || []).some((item) => !item.published);
+    const nightSettled = state.meta.phase === "night" && state.meta.stage === "resolution" && !unresolvedEvents && !unresolvedDeaths && !unpublished;
+    const endStatus = nightSettled ? "current" : "pending";
+    const cards = [
+      { no: "0", status: skillStatus, title: "每日技能准备", detail: skillStatus === "done" ? "本日声明已确认" : "先处理每日声明技能" },
+      { no: "1", status: cycle.dayAction, title: "白天行动回合", detail: cycle.dayAction === "system" ? "第1天系统停留栖息地" : cycle.dayAction === "completed" ? "移动、交互、结算均完成" : cycle.dayAction === "active" ? `正在进行：${stageLabel(state.meta.stage)}` : "等待每日技能确认" },
+      { no: "2", status: cycle.nightAction, title: "夜晚行动回合", detail: cycle.nightAction === "completed" ? "移动、交互、结算均完成" : cycle.nightAction === "active" ? `正在进行：${stageLabel(state.meta.stage)}` : "白天完整结算后开始" },
+      { no: "3", status: endStatus, title: "日末检查", detail: endStatus === "current" ? "夜晚结清后检查返巢与体力" : "只在夜晚行动结束后执行" }
+    ];
+    root.innerHTML = `<div class="day-cycle-heading"><span>第${state.meta.day}天 · 两个行动回合</span><strong>每天必须在任一栖息地停留至少一次</strong></div><div class="day-cycle-track">${cards.map((card) => `
+      <article class="day-cycle-card ${esc(card.status)}"><span>${card.status === "done" || card.status === "completed" || card.status === "system" ? "✓" : card.no}</span><div><strong>${esc(card.title)}</strong><small>${esc(card.detail)}</small></div></article>`).join("")}</div>`;
+  }
+
   function renderRound() {
     const state = appData.state;
+    renderDayCycle();
     renderStepper();
-    $("#round-subtitle").textContent = state ? `第${state.meta.day}天 ${phaseLabel(state.meta.phase)} · ${stageLabel(state.meta.stage)}。所有结果先进入裁判预览。` : "创建对局后开始。";
+    $("#round-subtitle").textContent = state ? `第${state.meta.day}天 · 当前${actionRoundLabel(state.meta.phase)} · ${stageLabel(state.meta.stage)}。白天和夜晚都要分别完成移动、交互与事件结算。` : "创建对局后开始。";
     if (!state) {
       $("#movement-review-body").innerHTML = "";
       $("#discussion-groups").innerHTML = `<p class="empty">创建游戏后开始。</p>`;
@@ -356,17 +642,19 @@
       const from = preview ? `${preview.fromFloor}层` : "—";
       const to = preview ? `${preview.toFloor}层` : "—";
       const issues = [...(item.issues || []), preview && !preview.ok ? preview.reason : ""].filter(Boolean);
+      const rulingClass = item.defaulted ? "status-warn" : issues.length ? "status-bad" : "status-good";
       return `<tr>
         <td>${esc(player ? player.name : item.playerName || "未知")}</td>
         <td>${esc(item.raw || "—")}</td><td>${esc(action || "—")}</td><td>${from}</td><td>${to}</td>
         <td>${preview ? preview.cost : 0}</td>
-        <td class="${issues.length ? "status-bad" : "status-good"}">${esc(issues.join("；") || (preview ? preview.reason : "待预览"))}</td>
+        <td class="${rulingClass}">${esc(issues.join("；") || (preview ? preview.reason : "待预览"))}</td>
       </tr>`;
     }).join("");
-    const valid = submissions.filter((item) => item.valid).length;
-    const missing = submissions.filter((item) => item.missing).length;
+    const valid = submissions.filter((item) => item.valid && !item.system).length;
+    const defaulted = submissions.filter((item) => item.defaulted).length;
+    const autoReturn = submissions.filter((item) => item.system && !item.defaulted).length;
     const invalid = submissions.filter((item) => !item.valid && !item.missing).length;
-    $("#submission-summary").innerHTML = `<span class="badge success">有效 ${valid}</span><span class="badge ${missing ? "danger" : "neutral"}">缺交 ${missing}</span><span class="badge ${invalid ? "warning" : "neutral"}">异常 ${invalid}</span>`;
+    $("#submission-summary").innerHTML = `<span class="badge success">有效提交 ${valid}</span><span class="badge ${defaulted ? "warning" : "neutral"}">默认挂机 ${defaulted}</span><span class="badge neutral">自动返巢 ${autoReturn}</span><span class="badge ${invalid ? "danger" : "neutral"}">阻断异常 ${invalid}</span>`;
     renderGroups();
   }
 
@@ -434,21 +722,60 @@
   function renderPlayers() {
     const state = appData.state;
     const body = $("#players-body");
-    if (!state) return body.innerHTML = "";
+    const snapshot = Workflow.buildStrategicSnapshot(state);
+    if (!state) {
+      body.innerHTML = "";
+      $("#strategy-alert-list").innerHTML = `<p class="empty">创建游戏后显示战略风险。</p>`;
+      $("#strategy-rule-flags").innerHTML = `<p class="empty">创建游戏后显示动态门槛。</p>`;
+      return;
+    }
+    $("#strategy-alert-list").innerHTML = snapshot.alerts.length ? snapshot.alerts.map((item) => `
+      <article class="strategy-alert ${esc(item.tone)}"><span>${item.tone === "danger" ? "!" : "i"}</span><div><strong>${esc(item.title)}</strong><p>${esc(item.detail)}</p></div></article>`).join("") : `<div class="strategy-clear"><strong>当前没有高优先级风险</strong><span>仍需继续关注行动提交与楼层交互。</span></div>`;
+    const aliveCount = state.players.filter((player) => player.status === "alive").length;
+    const missingHabitat = state.players.filter((player) => player.status === "alive" && !player.visitedHabitatDay).length;
+    const habitatDeadline = state.meta.phase === "night";
+    $("#strategy-rule-flags").innerHTML = `
+      <div class="threshold-card ${snapshot.thresholds.secretaryLocked ? "warning" : "good"}"><span>17层秘书室</span><strong>${snapshot.thresholds.secretaryLocked ? "单数封锁" : "双数开放"}</strong><small>楼内存活 ${aliveCount} 人</small></div>
+      <div class="threshold-card info"><span>剧毒合成</span><strong>${snapshot.thresholds.toxinCraft} 个化学物</strong><small>不足9人时门槛降为2</small></div>
+      <div class="threshold-card ${missingHabitat ? habitatDeadline ? "danger" : "warning" : "good"}"><span>两回合返巢要求</span><strong>${missingHabitat ? `${missingHabitat} 人未完成` : "全员已完成"}</strong><small>${missingHabitat && !habitatDeadline ? "仍可在夜晚行动回合完成" : "夜晚结束后检查，未完成者直接死亡"}</small></div>
+      <div class="threshold-card ${state.meta.day >= 5 ? "warning" : "neutral"}"><span>地下室</span><strong>${state.meta.day >= 5 ? "关闭规则生效" : `第${state.meta.day}天开放`}</strong><small>第5天夜晚结束后关闭</small></div>`;
     body.innerHTML = state.players.map((player) => {
       const role = Rules.roleById[player.roleId];
       const room = Core.getRoom(state, player.roomId);
-      const resources = `化学物${player.items.chemicals} / 剧毒${player.items.toxins} / 外援${player.items.rescue} / 钥匙${player.items.keyReady ? "待设置" : player.items.keyUsed ? "已用" : "未完成"} / 栖息地${player.habitats.length}`;
-      return `<tr data-player="${player.id}">
+      const stolenRole = player.skills.stolenRoleId && Rules.roleById[player.skills.stolenRoleId];
+      const usesIntelligence = (!player.skills.nativeMuted && role.usesIntelligence) || (stolenRole && stolenRole.usesIntelligence);
+      const hpTone = player.status !== "alive" ? "neutral" : player.stats.hp <= 1 ? "danger" : player.stats.hp < player.stats.maxHp ? "warning" : "good";
+      const staTone = player.status !== "alive" ? "neutral" : player.stats.sta <= 0 ? "danger" : player.stats.sta <= 1 ? "warning" : "good";
+      const hpLabel = player.status !== "alive" ? "离场" : hpTone === "danger" ? "濒危" : hpTone === "warning" ? "受伤" : "健康";
+      const staLabel = player.status !== "alive" ? "离场" : staTone === "danger" ? "日末掉血" : staTone === "warning" ? "低体力" : "可行动";
+      const resourceChips = [
+        `<span class="resource-chip ${player.items.rescue >= 2 ? "warning" : "neutral"}">外援 ${player.items.rescue}/3</span>`,
+        player.items.chemicals > 0 ? `<span class="resource-chip warning">化学 ${player.items.chemicals}/${snapshot.thresholds.toxinCraft}</span>` : "",
+        player.items.toxins > 0 ? `<span class="resource-chip danger">剧毒 ${player.items.toxins}</span>` : "",
+        player.items.armorAvailable ? `<span class="resource-chip protection">防弹衣</span>` : "",
+        player.items.bubbleExpires !== null ? `<span class="resource-chip protection">泡泡</span>` : "",
+        player.items.keyReady ? `<span class="resource-chip info">钥匙待设置</span>` : player.items.keyUsed ? `<span class="resource-chip neutral">钥匙已用</span>` : player.items.keyA || player.items.keyB ? `<span class="resource-chip neutral">碎片 ${player.items.keyA ? "A" : ""}${player.items.keyB ? "B" : ""}</span>` : "",
+        player.habitats.length > 1 ? `<span class="resource-chip info">栖息地 ${player.habitats.length}</span>` : "",
+        player.autoReturn ? `<span class="resource-chip info">下回合自动返巢</span>` : "",
+        player.invisible ? `<span class="resource-chip neutral">隐身</span>` : "",
+        actorHasRoleSkill(player, "doctor") ? `<span class="resource-chip ${player.skills.damageFreeDays >= 1 ? "warning" : "neutral"}">嗜血 ${player.skills.damageFreeDays}/2无伤日</span>` : "",
+        actorHasRoleSkill(player, "larry") && player.skills.dodgeAvailable ? `<span class="resource-chip protection">闪避可用</span>` : "",
+        actorHasRoleSkill(player, "minister") ? `<span class="resource-chip neutral">换岗 ${player.skills.ministerShiftUses}次</span>` : "",
+        player.kills > 0 ? `<span class="resource-chip warning">击杀 ${player.kills}</span>` : "",
+        stolenRole ? `<span class="resource-chip info">夺取：${esc(stolenRole.name)}</span>` : "",
+        player.status === "alive" ? `<span class="resource-chip ${player.visitedHabitatDay ? "good" : habitatDeadline ? "danger" : "warning"}">${player.visitedHabitatDay ? "两回合内已返巢" : habitatDeadline ? "夜晚结束前须返巢" : "今日待返巢"}</span>` : ""
+      ].filter(Boolean).join("");
+      const rowTone = player.status !== "alive" ? "inactive" : player.stats.hp <= 1 || (!player.visitedHabitatDay && habitatDeadline) ? "danger" : player.stats.sta <= 1 || !player.visitedHabitatDay ? "warning" : "normal";
+      return `<tr data-player="${player.id}" class="player-row ${rowTone}">
         <td><strong>${esc(player.name)}</strong><br><small>${esc(player.id)}</small></td>
-        <td>${esc(role.name)}<br><small>${player.originalFloor}层地位</small></td>
+        <td>${esc(role.name)}<br><small>${player.originalFloor}层地位 · <b class="combat-mode ${usesIntelligence ? "int" : "str"}">${usesIntelligence ? "智力战斗" : "武力战斗"}</b></small></td>
         <td><select data-field="status"><option value="alive"${player.status === "alive" ? " selected" : ""}>楼内存活</option><option value="dead"${player.status === "dead" ? " selected" : ""}>死亡</option><option value="escaped"${player.status === "escaped" ? " selected" : ""}>已逃出</option></select></td>
         <td><select data-field="roomId">${optionRooms(state, player.roomId)}</select></td>
-        <td><input data-field="hp" type="number" value="${player.stats.hp}" min="0"> / <input data-field="maxHp" type="number" value="${player.stats.maxHp}" min="1"></td>
+        <td><div class="stat-editor ${hpTone}"><div><input data-field="hp" type="number" value="${player.stats.hp}" min="0"><i>/</i><input data-field="maxHp" type="number" value="${player.stats.maxHp}" min="1"></div><span>${hpLabel}</span></div></td>
         <td><input data-field="str" type="number" value="${player.stats.str}"></td>
         <td><input data-field="int" type="number" value="${player.stats.int}"></td>
-        <td><input data-field="sta" type="number" value="${player.stats.sta}" min="0"> / <input data-field="maxSta" type="number" value="${player.stats.maxSta}" min="0"></td>
-        <td class="resource-text">${esc(resources)}</td>
+        <td><div class="stat-editor ${staTone}"><div><input data-field="sta" type="number" value="${player.stats.sta}" min="0"><i>/</i><input data-field="maxSta" type="number" value="${player.stats.maxSta}" min="0"></div><span>${staLabel}</span></div></td>
+        <td class="resource-text"><div class="resource-chips">${resourceChips}</div></td>
         <td><button class="save-player small" data-player="${player.id}" type="button">保存</button></td>
       </tr>`;
     }).join("");
@@ -458,16 +785,29 @@
     const state = appData.state;
     const root = $("#building-grid");
     if (!state) return root.innerHTML = `<p class="empty">尚未开局</p>`;
-    root.innerHTML = state.rooms.slice().sort((a, b) => b.currentFloor - a.currentFloor).map((room) => {
+    const snapshot = Workflow.buildStrategicSnapshot(state);
+    const renderRoom = (room) => {
       const def = Rules.roomById[room.id];
       const occupants = state.players.filter((player) => player.roomId === room.id && player.status === "alive");
       const corpses = room.corpses.map((id) => Core.getPlayer(state, id)).filter(Boolean);
-      return `<article class="floor-card${room.closed ? " closed" : ""}">
+      const habitatRole = def.habitatRole && Rules.roleById[def.habitatRole];
+      const tags = [];
+      if (def.tags.includes("solo")) tags.push({ tone: occupants.length === 1 ? "good" : occupants.length > 1 ? "warning" : "neutral", text: occupants.length === 1 ? "仅效果可用" : occupants.length > 1 ? "仅效果失效" : "需独处" });
+      if (def.tags.includes("vote") && occupants.length > 1) tags.push({ tone: "warning", text: "强制投票" });
+      if (room.id === "secretary" && snapshot.thresholds.secretaryLocked) tags.push({ tone: "danger", text: "单数封锁" });
+      if (room.id === "chemical") tags.push({ tone: "info", text: `${snapshot.thresholds.toxinCraft}化学物合成` });
+      if (room.id === "museum" && state.meta.phase === "night") tags.push({ tone: "warning", text: "夜间限Larry" });
+      if (Core.isRoomDisabled(state, room)) tags.push({ tone: "danger", text: "当天解雇" });
+      if (room.closed) tags.push({ tone: "danger", text: "已关闭" });
+      return `<article class="floor-card${room.closed ? " closed" : ""}" tabindex="0">
         <div class="floor-number">${room.currentFloor}</div>
-        <div class="floor-main"><h3>${esc(def.name)}${room.closed ? " · 已关闭" : ""}</h3><p>原始位置 ${room.originalFloor}层 · ${esc(def.ruleRef)}</p><div class="occupants">${occupants.map((player) => `<span class="occupant">${esc(player.name)}${player.invisible ? "（隐身）" : ""}</span>`).join("")}${corpses.map((player) => `<span class="occupant dead">尸体：${esc(player.name)}</span>`).join("") || `<span class="occupant">空</span>`}</div></div>
-        <div class="floor-effect">${esc(def.effect)}${Core.isRoomDisabled(state, room) ? `<br><strong class="status-bad">当天已被解雇</strong>` : ""}</div>
+        <div class="floor-main"><div class="floor-title"><h3>${esc(def.name)}</h3><div class="floor-tags">${tags.map((tag) => `<span class="floor-tag ${tag.tone}">${esc(tag.text)}</span>`).join("")}</div></div><p>${habitatRole ? `栖息地：${esc(habitatRole.name)}` : "公共楼层"}${room.currentFloor !== room.originalFloor ? ` · 原${room.originalFloor}层` : ""}</p><div class="occupants">${occupants.map((player) => `<span class="occupant${player.stats.hp <= 1 || player.stats.sta <= 0 ? " risk" : ""}">${esc(player.name)} · 血${player.stats.hp} 体${player.stats.sta}${player.invisible ? " · 隐身" : ""}</span>`).join("")}${corpses.map((player) => `<span class="occupant dead">尸体：${esc(player.name)}</span>`).join("") || `<span class="occupant empty-room">空</span>`}</div></div>
+        <div class="floor-effect" title="${esc(def.effect)}">${esc(def.effect)}</div>
       </article>`;
-    }).join("");
+    };
+    const rooms = state.rooms.slice().sort((a, b) => b.currentFloor - a.currentFloor);
+    const split = Math.ceil(rooms.length / 2);
+    root.innerHTML = `<div class="floor-column">${rooms.slice(0, split).map(renderRoom).join("")}</div><div class="floor-column">${rooms.slice(split).map(renderRoom).join("")}</div>`;
   }
 
   function renderEvents() {
@@ -693,6 +1033,7 @@
       if (doctor) Core.queueEvent(game, { kind: "damage", text: "演示伤害：疯狂博士受到1点测试伤害", payload: { targetId: doctor.id, amount: 1, cause: "演示测试伤害" } });
       if (tourist) Core.queueEvent(game, { kind: "escape", text: "演示逃生：游客完成测试逃生", payload: { playerId: tourist.id, cause: "演示外援成功" } });
       game.publicQueue.push({ id: `demo-pub-${Date.now()}-2`, type: "notice", text: "演示更正公告：若裁判改判，只追加更正，不伪装撤回。", createdAt: new Date().toISOString(), published: false });
+      game.round.interactionComplete = true;
       game.meta.stage = "resolution";
       markDemo(game, "已注入事件队列");
     }, true);
@@ -746,6 +1087,8 @@
 
   function renderAll() {
     renderHeader();
+    renderGuide();
+    renderDirector();
     populateCommonSelects();
     renderRound();
     renderPlayers();
@@ -761,6 +1104,8 @@
 
   function switchTab(tab) {
     activeTab = tab;
+    $("#judge-app").classList.toggle("guide-focus", tab === "guide");
+    $("#judge-app").classList.toggle("building-focus", tab === "building");
     $$(".tab-panel").forEach((panel) => panel.classList.toggle("active", panel.id === `tab-${tab}`));
     $$(".nav-item").forEach((button) => button.classList.toggle("active", button.dataset.tab === tab));
   }
@@ -774,6 +1119,10 @@
       state.round.movementPreview = [];
       state.round.movementApplied = false;
       state.meta.stage = "movement";
+      const defaulted = parsed.filter((item) => item.defaulted);
+      if (defaulted.length) {
+        state.events.push(Core.makeEvent("default-action", `${defaulted.map((item) => item.playerName).join("、")}未提交行动，系统默认挂机停留。`, { playerIds: defaulted.map((item) => item.playerId) }));
+      }
     });
   }
 
@@ -811,7 +1160,7 @@
   function actionTemplate() {
     const state = appData.state;
     if (!state) return toast("请先创建游戏", true);
-    const header = `第${state.meta.day}天${phaseLabel(state.meta.phase)}行动\n格式：【玩家名 上楼】/【玩家名 下楼】/【玩家名 停留】/【玩家名 使用电梯前往 X层】`;
+    const header = `第${state.meta.day}天${actionRoundLabel(state.meta.phase)}\n格式：【玩家名 上楼】/【玩家名 下楼】/【玩家名 停留】/【玩家名 使用电梯前往 X层】`;
     const lines = state.players.filter((player) => player.status === "alive" && !player.autoReturn).map((player) => `【${player.name} 】`);
     copyText(`${header}\n\n${lines.join("\n")}`, "行动模板已复制");
   }
@@ -835,7 +1184,7 @@
     } else if (skill === "clown-copy") {
       payload.targetId = targetA; payload.stat = value === "int" ? "int" : "str";
     } else if (skill === "trickster-swap") {
-      payload.roomA = rawB.replace(/^r:/, ""); payload.roomB = value.replace(/^r:/, "");
+      payload.roomA = targetA.replace(/^r:/, ""); payload.roomB = rawB.replace(/^r:/, "");
     }
     commit(`执行技能：${skill}`, (game) => {
       const result = Core.useSkill(game, actor, skill, payload);
@@ -855,11 +1204,13 @@
       if (kind === "damage") payload.amount = 1;
       if (kind === "escape") payload.playerId = targetId;
       Core.queueEvent(state, { kind: queueKind, text: note, payload });
-      state.meta.stage = "resolution";
     });
   }
 
   function applyQueueEvent(id) {
+    if (appData.state && appData.state.meta.stage !== "resolution" && !appData.state.meta.debug) {
+      return toast("请先在导演台确认交互录入完成，再开始应用事件队列", true);
+    }
     const current = appData.state && appData.state.round.eventQueue.find((item) => item.id === id);
     let dodge = false;
     let protection = null;
@@ -908,12 +1259,25 @@
 
   function advancePhase() {
     if (!appData.state) return toast("请先创建游戏", true);
+    const unresolved = (appData.state.round.eventQueue || []).some((item) => !item.applied && !item.skipped);
+    const unpublished = (appData.state.publicQueue || []).some((item) => !item.published);
+    if (appData.state.meta.stage === "interaction" && !appData.state.round.interactionComplete && !appData.state.meta.debug) return toast("请先在导演台确认楼层交互已全部录入", true);
+    if (appData.state.meta.stage === "resolution" && unresolved && !appData.state.meta.debug) return toast("仍有事件队列项目未结算", true);
     if (appData.state.pendingDeaths.some((item) => !item.rewardResolved) && !appData.state.meta.debug) return toast("仍有死亡未确认凶手与奖励", true);
+    if (appData.state.meta.stage === "resolution" && unpublished && !appData.state.meta.debug) return toast("仍有玩家公告未审核发布", true);
     const next = appData.state.meta.stage === "daily"
-      ? (appData.state.meta.initialSetupPending ? "第1天夜晚行动" : `第${appData.state.meta.day}天白天行动`)
-      : appData.state.meta.phase === "day" ? "夜晚" : `第${appData.state.meta.day + 1}天白天`;
-    if (!confirm(`确认推进到${next}？该操作可撤销。`)) return;
-    commit(`推进阶段到${next}`, (state) => Core.advancePhase(state));
+      ? (appData.state.meta.initialSetupPending ? "第1天夜晚行动回合（白天已由系统完成）" : `第${appData.state.meta.day}天白天行动回合`)
+      : appData.state.meta.phase === "day" ? `第${appData.state.meta.day}天夜晚行动回合` : `日末检查并进入第${appData.state.meta.day + 1}天每日技能准备`;
+    const missingHabitat = appData.state.players.filter((player) => player.status === "alive" && !player.visitedHabitatDay);
+    const habitatWarning = appData.state.meta.phase === "night" && appData.state.meta.stage !== "daily" && missingHabitat.length
+      ? `\n\n警告：${missingHabitat.map((player) => player.name).join("、")}在白天和夜晚两个回合内都未访问栖息地，推进后将精神崩溃死亡。`
+      : "";
+    if (!confirm(`确认推进到${next}？${habitatWarning}\n该操作可撤销。`)) return;
+    const advanced = commit(`推进阶段到${next}`, (state) => Core.advancePhase(state));
+    if (advanced) {
+      $("#action-input").value = "";
+      renderDirector();
+    }
   }
 
   function savePlayer(button) {
@@ -1048,7 +1412,7 @@
       state.timer.endsAt = null;
       state.publicQueue.push({ id: `pub-${Date.now()}`, type: "timer", text: "本阶段计时结束", createdAt: new Date().toISOString(), published: false });
       state.events.push(Core.makeEvent("timer", "本阶段计时结束，已生成待发布公告。"));
-      persist(); renderEvents(); renderHeader();
+      persist(); renderEvents(); renderHeader(); renderDirector();
     } else if (state.timer.running) {
       const projection = Core.publicProjection(state);
       projection.timer.remaining = remaining;
@@ -1060,7 +1424,10 @@
   function bindEvents() {
     $("#main-nav").addEventListener("click", (event) => {
       const button = event.target.closest("[data-tab]");
-      if (button) switchTab(button.dataset.tab);
+      if (button) {
+        switchTab(button.dataset.tab);
+        if (["guide", "building"].includes(button.dataset.tab)) requestAnimationFrame(() => $(`#tab-${button.dataset.tab}`).scrollIntoView({ behavior: "smooth", block: "start" }));
+      }
     });
     $("#setup-roster-body").addEventListener("change", (event) => {
       if (event.target.matches(".roster-role")) {
@@ -1071,12 +1438,14 @@
         $(".roster-stats", row).textContent = `血${role.hp} / 武${role.str} / 智${role.int} / 体${role.sta}`;
       }
       checkRoster();
+      renderDirector();
     });
     $("#setup-roster-body").addEventListener("click", (event) => {
       const button = event.target.closest(".remove-roster");
       if (button) removeRosterPlayer(Number(button.dataset.index));
     });
-    $("#setup-roster-body").addEventListener("input", checkRoster);
+    $("#setup-roster-body").addEventListener("input", () => { checkRoster(); renderDirector(); });
+    $("#setup-debug").addEventListener("change", () => { checkRoster(); renderDirector(); });
     $("#fill-default-roster").addEventListener("click", defaultRoster);
     $("#add-roster-player").addEventListener("click", addRosterPlayer);
     $("#create-game").addEventListener("click", createGame);
@@ -1100,11 +1469,26 @@
       state.timer.running = false; state.timer.remaining = state.timer.duration; state.timer.endsAt = null;
     }));
     $("#copy-action-template").addEventListener("click", actionTemplate);
+    $("#action-input").addEventListener("input", renderDirector);
     $("#parse-actions").addEventListener("click", parseActions);
     $("#preview-movement").addEventListener("click", previewMovement);
     $("#apply-movement").addEventListener("click", applyMovement);
+    $("#skill-actor").addEventListener("change", renderSkillControls);
+    $("#skill-kind").addEventListener("change", renderSkillControls);
+    $("#skill-target-a").addEventListener("change", renderSkillControls);
     $("#apply-skill").addEventListener("click", applySkillUi);
-    $("#advance-phase").addEventListener("click", advancePhase);
+    $("#director-console").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-director-action]");
+      if (button) runDirectorAction(button.dataset.directorAction);
+    });
+    $("#director-collapse").addEventListener("click", () => setDirectorCollapsed(!directorCollapsed));
+    document.addEventListener("keydown", (event) => {
+      if (event.altKey && event.key === "Enter") {
+        event.preventDefault();
+        if (activeTab === "guide") return;
+        runDirectorAction($("#director-primary").dataset.directorAction);
+      }
+    });
     $("#queue-manual-event").addEventListener("click", queueManualEvent);
     $("#copy-groups").addEventListener("click", () => {
       if (!appData.state || !appData.state.round.movementApplied) return toast("尚未生成讨论组", true);
@@ -1134,14 +1518,12 @@
             if (left.kind !== "combat" || right.kind !== "combat") return 0;
             return Core.getPlayer(state, right.payload.attackerId).originalFloor - Core.getPlayer(state, left.payload.attackerId).originalFloor;
           });
-          state.meta.stage = "resolution";
         });
       } else if (floor) {
         const player = Core.getPlayer(appData.state, floor.dataset.player);
         const payload = floorPayload(player.roomId, player);
         commit("将楼层效果加入事件队列", (state) => {
           Core.queueEvent(state, { kind: "floor", text: `${player.name}尝试发动${Rules.roomById[player.roomId].name}效果`, payload: { playerId: player.id, ...payload } });
-          state.meta.stage = "resolution";
         });
       } else if (toxin) {
         const card = toxin.closest(".group-card");
@@ -1158,7 +1540,6 @@
         commit("将剧毒物加入事件队列", (state) => {
           Core.queueEvent(state, { kind: "toxin", text: `${actor.name}对${target.name}使用剧毒物（优先于攻击）`, payload: { actorId: actor.id, targetIds: [target.id], protections } });
           state.round.eventQueue.sort((left, right) => left.kind === "toxin" && right.kind !== "toxin" ? -1 : right.kind === "toxin" && left.kind !== "toxin" ? 1 : 0);
-          state.meta.stage = "resolution";
         });
       } else if (vote) {
         const card = vote.closest(".group-card");
@@ -1167,7 +1548,6 @@
         commit("结算联合国会议室投票", (state) => {
           const result = Core.resolveVote(state, vote.dataset.room, ballots);
           if (!result.ok) throw new Error(result.reason);
-          state.meta.stage = "resolution";
         });
       }
     });
@@ -1259,6 +1639,10 @@
     $("#demo-self-check").addEventListener("click", runDemoChecks);
     $("#demo-run-all").addEventListener("click", runFullDemo);
     $("#demo-copy-actions").addEventListener("click", () => copyText(demoActionText(), "演示行动已复制"));
+    $("#guide-enter-tool").addEventListener("click", () => enterToolFromGuide(true));
+    $("#guide-enter-once").addEventListener("click", () => enterToolFromGuide(false));
+    $("#guide-open-demo").addEventListener("click", openDemoFromGuide);
+    $("#guide-demo-cta").addEventListener("click", openDemoFromGuide);
     $("#debug-enabled").addEventListener("change", (event) => {
       if (!appData.state) { event.target.checked = false; return toast("请先创建游戏", true); }
       if (event.target.checked && !confirm("Debug允许直接修改完整状态。所有操作会留痕，但正式对局可能被改变。继续吗？")) { event.target.checked = false; return; }
@@ -1281,6 +1665,9 @@
       state.meta.day = Math.max(1, Number($("#debug-day").value) || 1);
       state.meta.phase = $("#debug-phase").value;
       state.meta.stage = $("#debug-stage").value;
+      state.meta.dayCycle = state.meta.phase === "night"
+        ? { dayAction: "completed", nightAction: state.meta.stage === "daily" ? "pending" : "active" }
+        : { dayAction: state.meta.stage === "daily" ? "pending" : "active", nightAction: "pending" };
     }, true));
     $("#debug-record-die").addEventListener("click", () => commit("Debug记录指定骰点", (state) => {
       state.dice.push({ id: `debug-die-${Date.now()}`, at: new Date().toISOString(), roll: Number($("#debug-die").value), source: "debug", purpose: "Debug指定" });
@@ -1300,12 +1687,17 @@
 
   loadAppData();
   defaultRoster();
+  let defaultWorkspaceTab = "setup";
   if (appData.state) {
     setupRoster = appData.state.players.map((player) => ({ name: player.name, roleId: player.roleId }));
     renderSetupRoster();
-    activeTab = "round";
+    defaultWorkspaceTab = "round";
   }
+  let guideSeen = false;
+  try { guideSeen = localStorage.getItem(GUIDE_KEY) === "1"; } catch (_) {}
+  activeTab = guideSeen ? defaultWorkspaceTab : "guide";
   bindEvents();
+  restoreDirectorCollapse();
   renderAll();
   setInterval(tickTimer, 500);
 })();

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="light">
   <title>白熊公司 · 裁判结算台</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -14,32 +14,54 @@
         <div class="eyebrow">WHITE BEAR CORPORATION</div>
         <h1 id="public-title">白熊公司</h1>
       </div>
-      <div class="public-clock">
-        <span id="public-phase">等待连接</span>
-        <strong id="public-timer">05:00</strong>
+      <div class="public-header-status">
+        <div class="public-phase-summary">
+          <span>当前流程</span>
+          <strong id="public-phase">等待连接</strong>
+        </div>
+        <div class="public-clock">
+          <span id="public-timer-caption">本阶段剩余</span>
+          <strong id="public-timer">05:00</strong>
+        </div>
       </div>
     </header>
     <main class="public-main">
-      <section class="public-building" aria-label="白熊公司大楼">
-        <div class="tower-glow"></div>
-        <div class="tower-mark">WB</div>
-        <div class="tower-lines"></div>
-      </section>
-      <section class="public-content">
-        <div class="public-statline">
-          <article><span>楼内存活</span><strong id="public-alive-count">—</strong></article>
-          <article><span>已逃出</span><strong id="public-escaped-count">—</strong></article>
-          <article><span>已死亡</span><strong id="public-dead-count">—</strong></article>
+      <section class="public-callout" aria-live="polite">
+        <div class="public-callout-main">
+          <span id="public-stage-name">现场指引</span>
+          <strong id="public-instruction">等待裁判指示</strong>
+          <p id="public-stage-detail">裁判连接后会在此显示本阶段的公开说明。</p>
         </div>
+        <div class="public-callout-next">
+          <span>接下来</span>
+          <strong id="public-next-step">等待裁判开启流程</strong>
+        </div>
+      </section>
+
+      <section class="public-flow-panel" aria-live="polite">
+        <div class="public-flow-heading">
+          <div><span class="eyebrow">LIVE FLOW</span><h2>对局流程</h2></div>
+          <p id="public-flow-caption">所有公开提示都会在这里同步更新。</p>
+        </div>
+        <ol id="public-flow" class="public-flow"><li class="active"><span>1</span><strong>等待裁判开启</strong><small>请留意现场指示</small></li></ol>
+      </section>
+
+      <div class="public-statline">
+        <article><span>楼内存活</span><strong id="public-alive-count">—</strong><small>仍在大楼中的玩家</small></article>
+        <article><span>已逃出</span><strong id="public-escaped-count">—</strong><small>完成逃生的玩家</small></article>
+        <article><span>已死亡</span><strong id="public-dead-count">—</strong><small>已确认的死亡玩家</small></article>
+      </div>
+
+      <div class="public-bottom-grid">
         <section class="public-panel">
-          <div class="section-heading"><div><span class="eyebrow">PERSONNEL</span><h2>人员状态</h2></div></div>
+          <div class="section-heading"><div><span class="eyebrow">PERSONNEL</span><h2>人员状态</h2></div><p>仅显示公开名单与存活状态</p></div>
           <div id="public-roster" class="public-roster"></div>
         </section>
         <section class="public-panel feed-panel">
-          <div class="section-heading"><div><span class="eyebrow">BULLETIN</span><h2>公司公告</h2></div></div>
+          <div class="section-heading"><div><span class="eyebrow">BULLETIN</span><h2>公司公告</h2></div><p>裁判确认后才会出现</p></div>
           <div id="public-feed" class="public-feed"><p class="empty">等待裁判发布公告</p></div>
         </section>
-      </section>
+      </div>
     </main>
   </div>
 
@@ -71,7 +93,8 @@
     <div class="workspace">
       <aside class="sidebar">
         <nav id="main-nav">
-          <button class="nav-item active" data-tab="setup"><span>01</span>开局设置</button>
+          <button class="nav-item guide-nav active" data-tab="guide"><span>00</span>使用指引</button>
+          <button class="nav-item" data-tab="setup"><span>01</span>开局设置</button>
           <button class="nav-item" data-tab="round"><span>02</span>回合控制</button>
           <button class="nav-item" data-tab="players"><span>03</span>玩家状态</button>
           <button class="nav-item" data-tab="building"><span>04</span>楼层总览</button>
@@ -89,7 +112,109 @@
       </aside>
 
       <main class="content-area">
-        <section id="tab-setup" class="tab-panel active">
+        <section id="director-console" class="director-console" aria-live="polite">
+          <button id="director-collapse" class="director-collapse ghost-button" type="button" aria-expanded="true" title="收起现场导演台">收起导演台</button>
+          <div class="director-compact-summary" aria-live="polite">
+            <span id="director-compact-kicker">现场导演台</span>
+            <strong id="director-compact-title">先完成开局设置</strong>
+          </div>
+          <div class="director-context">
+            <div class="director-kicker"><span class="director-live-dot"></span><span id="director-kicker">现场导演台</span><span id="director-stage-badge" class="badge neutral">SETUP</span></div>
+            <h2 id="director-title">先完成开局设置</h2>
+            <p id="director-summary">导演台会根据对局状态给出唯一建议操作。</p>
+            <div id="director-alerts" class="director-alerts"></div>
+          </div>
+          <div class="director-worklist">
+            <div class="director-worklist-heading">
+              <div><span>本阶段待办</span><strong>只剩 <b id="director-remaining">3</b> 件事</strong></div>
+              <span id="director-progress-text">0 / 3</span>
+            </div>
+            <div class="director-progress" aria-hidden="true"><i id="director-progress-bar"></i></div>
+            <ol id="director-task-list" class="director-task-list"></ol>
+          </div>
+          <div class="director-next">
+            <span class="director-next-label">建议下一步</span>
+            <button id="director-primary" class="director-primary" type="button">前往开局设置</button>
+            <button id="director-secondary" class="director-secondary ghost-button" type="button">打开测试演示</button>
+            <small>快捷键：Alt + Enter 执行主操作</small>
+          </div>
+          <div id="director-vitals" class="director-vitals"></div>
+        </section>
+
+        <section id="tab-guide" class="tab-panel active">
+          <div class="guide-hero">
+            <div class="guide-hero-copy">
+              <div class="guide-version-row"><span class="badge warning">测试版 0.2</span><span class="guide-local-badge">本地运行 · 自动保存 · 全程可撤销</span></div>
+              <span class="eyebrow">WELCOME, REFEREE</span>
+              <h2>白熊公司裁判辅助工具</h2>
+              <p>它负责管理每天的白天、夜晚两个行动回合，提醒流程、解析行动、记录私密状态并辅助结算；规则争议与最终结果仍由现场裁判确认。</p>
+              <div class="guide-hero-actions">
+                <button id="guide-enter-tool" class="primary-button" type="button">开始使用工具</button>
+                <button id="guide-open-demo" class="ghost-button" type="button">进入测试演示</button>
+                <button id="guide-enter-once" class="ghost-button" type="button">暂时进入，下次仍显示</button>
+              </div>
+              <small id="guide-current-state" class="guide-current-state">当前尚未创建对局。</small>
+            </div>
+            <div class="guide-role-card">
+              <span>现场使用原则</span>
+              <strong>只跟随导演台的主按钮推进</strong>
+              <p>需要改判、补录或检查细节时，再进入玩家、楼层、事件或Debug页面。</p>
+              <div class="guide-key"><kbd>Alt</kbd><b>+</b><kbd>Enter</kbd><span>执行当前主操作</span></div>
+            </div>
+          </div>
+
+          <section class="guide-section">
+            <div class="guide-section-heading"><div><span class="eyebrow">FEATURE MAP</span><h3>这个工具能做什么</h3></div><p>后台保存完整私密状态，玩家公屏只显示允许公开的信息。</p></div>
+            <div class="guide-feature-grid">
+              <article><span>01</span><strong>现场导演台</strong><p>告诉裁判当前只剩哪些事项，并提供唯一建议主按钮。</p></article>
+              <article><span>02</span><strong>玩家与战略态势</strong><p>集中查看血量、体力、返巢、属性、外援、剧毒和防护。</p></article>
+              <article><span>03</span><strong>昼夜行动与楼层</strong><p>白天、夜晚分别解析移动，提示默认挂机、非法行动和楼层动态限制。</p></article>
+              <article><span>04</span><strong>事件与死亡</strong><p>按顺序结算攻击、毒物、楼层效果，并暂停确认死亡奖励。</p></article>
+              <article><span>05</span><strong>玩家公屏</strong><p>只发布阶段、计时、人员状态和裁判确认过的公告。</p></article>
+              <article><span>06</span><strong>恢复、Debug与导出</strong><p>撤销重做、命名存档、JSON、事件CSV和赛后报告。</p></article>
+            </div>
+          </section>
+
+          <section class="guide-section">
+            <div class="guide-section-heading"><div><span class="eyebrow">STANDARD FLOW</span><h3>一局游戏怎么操作</h3></div><p>通常不需要记住页面位置，导演台会自动把你带到下一处。</p></div>
+            <ol class="guide-flow">
+              <li><span>1</span><div><strong>创建对局</strong><p>录入玩家，分配唯一角色，确认计时与Debug状态。</p></div></li>
+              <li><span>2</span><div><strong>确认每日技能</strong><p>处理董事长、小丑等需要提前声明的技能；无人发动也要确认。</p></div></li>
+              <li><span>3</span><div><strong>完成白天行动回合</strong><p>移动、楼层交互、事件和公告都要完整结清；第1天白天由系统记为全员栖息地停留。</p></div></li>
+              <li><span>4</span><div><strong>完成夜晚行动回合</strong><p>再次收集行动，完成移动、楼层交互和事件结算。</p></div></li>
+              <li><span>5</span><div><strong>执行日末检查</strong><p>只在夜晚结束后检查：两回合内未访问栖息地者精神崩溃，再处理体力消耗。</p></div></li>
+              <li><span>6</span><div><strong>进入下一天</strong><p>日末结束后重置返巢记录，再从每日技能和白天行动开始。</p></div></li>
+            </ol>
+          </section>
+
+          <div class="guide-bottom-grid">
+            <section class="guide-section guide-demo-card">
+              <div class="guide-section-heading"><div><span class="eyebrow">TEST DRIVE</span><h3>测试演示模式怎么用</h3></div></div>
+              <div class="guide-demo-path">
+                <article><span>快速了解</span><strong>一键跑完整演示</strong><p>自动创建10人Debug沙盒、执行移动、注入事件、发布公告并运行自检。</p></article>
+                <article><span>练习操作</span><strong>创建演示局后只跟导演台</strong><p>手动完成解析、移动、交互和事件结算，熟悉现场节奏。</p></article>
+                <article><span>主动找BUG</span><strong>制造异常并测试回退</strong><p>删掉一人行动检查默认挂机；重复一人行动检查阻断；再练习撤销、重做与公告更正。</p></article>
+              </div>
+              <button id="guide-demo-cta" class="primary-button full" type="button">现在进入测试演示</button>
+            </section>
+
+            <section class="guide-section guide-warning-card">
+              <div class="guide-section-heading"><div><span class="eyebrow danger-text">BEFORE YOU START</span><h3>重要注意事项</h3></div></div>
+              <ul class="guide-warning-list">
+                <li><strong>这是测试版本。</strong><span>正式开局前请先跑演示、自检，并导出一份JSON备份。</span></li>
+                <li><strong>一天有两个独立行动回合。</strong><span>白天和夜晚都必须完成移动、楼层交互与结算；返巢只需两回合内完成一次。</span></li>
+                <li><strong>演示模式会切换当前局面。</strong><span>已有正式对局时，进入演示前先建立命名存档或导出JSON。</span></li>
+                <li><strong>后台必须保持私密。</strong><span>不要把裁判页面投屏；玩家只能观看独立公屏。</span></li>
+                <li><strong>公告发布后不可伪装撤回。</strong><span>发生改判只能追加更正公告。</span></li>
+                <li><strong>Debug会改变正式状态。</strong><span>测试局可开启；正式局应关闭，所有Debug操作都会留痕。</span></li>
+                <li><strong>数据只存在当前浏览器。</strong><span>清理浏览器数据前务必导出JSON；换电脑也需要导入存档。</span></li>
+                <li><strong>四项临时裁定仍待复核。</strong><span>地下室、捣蛋鬼换层、每日技能时点和疯狂博士嗜血集中显示在Debug台。</span></li>
+              </ul>
+            </section>
+          </div>
+        </section>
+
+        <section id="tab-setup" class="tab-panel">
           <div class="page-heading">
             <div><span class="eyebrow">MATCH INITIALIZATION</span><h2>开局设置</h2><p>录入玩家并手动分配角色。默认18人；少人或多人局会标记为人数变体，19人以上可使用“临时员工（无专属角色）”。</p></div>
             <div class="heading-actions">
@@ -116,17 +241,20 @@
         <section id="tab-round" class="tab-panel">
           <div class="page-heading">
             <div><span class="eyebrow">ROUND OPERATIONS</span><h2>回合控制</h2><p id="round-subtitle">创建对局后开始。</p></div>
-            <div class="heading-actions"><button id="advance-phase" class="danger-button" type="button">推进下一阶段</button></div>
           </div>
+          <div id="day-cycle" class="day-cycle"></div>
           <div id="round-stepper" class="stepper"></div>
           <div class="two-column">
-            <section class="panel">
+            <section id="movement-input-panel" class="panel">
               <div class="panel-title"><div><span class="eyebrow">MOVEMENT INPUT</span><h3>批量行动录入</h3></div><button id="copy-action-template" class="ghost-button small" type="button">复制提交模板</button></div>
               <textarea id="action-input" class="action-textarea" placeholder="【玩家1 上楼】&#10;【玩家2 使用电梯前往 9层】"></textarea>
-              <div class="button-row"><button id="parse-actions" class="primary-button" type="button">解析到行动表</button><button id="preview-movement" class="ghost-button" type="button">生成移动预览</button><button id="apply-movement" class="success-button" type="button">确认移动</button></div>
+              <details class="manual-controls">
+                <summary>手动操作（通常使用上方导演台主按钮）</summary>
+                <div class="button-row"><button id="parse-actions" class="primary-button" type="button">解析到行动表</button><button id="preview-movement" class="ghost-button" type="button">生成移动预览</button><button id="apply-movement" class="success-button" type="button">确认移动</button></div>
+              </details>
               <div id="submission-summary" class="summary-strip"></div>
             </section>
-            <section class="panel">
+            <section id="skill-panel" class="panel">
               <div class="panel-title"><div><span class="eyebrow">DAILY & ROUND SKILLS</span><h3>技能动作</h3></div></div>
               <div class="form-grid">
                 <label>发动者<select id="skill-actor"></select></label>
@@ -136,14 +264,14 @@
                 <label>参数<input id="skill-value" placeholder="楼层、属性或模式"></label>
               </div>
               <button id="apply-skill" class="primary-button full" type="button">执行技能（先记入历史）</button>
-              <p class="helper">复杂技能会根据当前角色与参数解释；无法自动确定时会要求裁判补充。</p>
+              <p id="skill-helper" class="helper">先选择发动者；系统会自动收窄可用技能与目标范围。</p>
             </section>
           </div>
-          <section class="panel table-panel">
+          <section id="movement-review-panel" class="panel table-panel">
             <div class="panel-title"><div><span class="eyebrow">MOVEMENT REVIEW</span><h3>行动与移动预览</h3></div></div>
             <div class="table-scroll"><table><thead><tr><th>玩家</th><th>原文</th><th>解析</th><th>起点</th><th>终点</th><th>消耗</th><th>判定</th></tr></thead><tbody id="movement-review-body"></tbody></table></div>
           </section>
-          <section class="panel">
+          <section id="interaction-panel" class="panel">
             <div class="panel-title"><div><span class="eyebrow">PRIVATE GROUPS</span><h3>楼层讨论组与交互</h3></div><button id="copy-groups" class="ghost-button small" type="button">复制全部分组</button></div>
             <div id="discussion-groups" class="group-grid"><p class="empty">确认移动后生成私密分组。</p></div>
           </section>
@@ -161,11 +289,15 @@
 
         <section id="tab-players" class="tab-panel">
           <div class="page-heading"><div><span class="eyebrow">PERSONNEL STATE</span><h2>玩家状态</h2><p>所有私密字段集中维护；每行保存都是独立可撤销操作。</p></div></div>
-          <div class="panel table-panel"><div class="table-scroll"><table class="dense-table players-table"><thead><tr><th>玩家</th><th>角色</th><th>状态</th><th>房间</th><th>血量</th><th>武力</th><th>智力</th><th>体力</th><th>资源</th><th>操作</th></tr></thead><tbody id="players-body"></tbody></table></div></div>
+          <div class="strategy-detail-grid">
+            <section class="panel strategy-alert-panel"><div class="panel-title"><div><span class="eyebrow">PRIORITY WATCH</span><h3>裁判优先关注</h3></div></div><div id="strategy-alert-list" class="strategy-alert-list"></div></section>
+            <section class="panel strategy-rule-panel"><div class="panel-title"><div><span class="eyebrow">LIVE THRESHOLDS</span><h3>当前动态门槛</h3></div></div><div id="strategy-rule-flags" class="strategy-rule-flags"></div></section>
+          </div>
+          <div class="panel table-panel"><div class="table-scroll"><table class="dense-table players-table"><thead><tr><th>玩家</th><th>角色 / 地位</th><th>状态</th><th>当前房间</th><th>血量</th><th>武力</th><th>智力</th><th>体力</th><th>关键资源与风险</th><th>操作</th></tr></thead><tbody id="players-body"></tbody></table></div></div>
         </section>
 
         <section id="tab-building" class="tab-panel">
-          <div class="page-heading"><div><span class="eyebrow">BUILDING INTELLIGENCE</span><h2>楼层总览</h2><p>房间卡可永久换位；玩家、尸体和栖息地随房间移动。</p></div><div class="heading-actions"><button id="swap-rooms" class="ghost-button" type="button">交换选中房间</button></div></div>
+          <div class="page-heading"><div><span class="eyebrow">BUILDING INTELLIGENCE</span><h2>楼层总览</h2><p>双列高密度显示；点击楼层卡可展开完整效果与人员。房间换位后所有内容随房间移动。</p></div><div class="heading-actions"><button id="swap-rooms" class="ghost-button" type="button">交换选中房间</button></div></div>
           <div class="swap-bar"><select id="swap-room-a"></select><span>⇄</span><select id="swap-room-b"></select></div>
           <div id="building-grid" class="building-grid"></div>
         </section>
@@ -173,11 +305,11 @@
         <section id="tab-events" class="tab-panel">
           <div class="page-heading"><div><span class="eyebrow">EVENT CONTROL</span><h2>事件、死亡与公告</h2><p>私密事件先结算，公开信息必须再次确认发布。</p></div></div>
           <div class="two-column">
-            <section class="panel"><div class="panel-title"><div><span class="eyebrow">RESOLUTION QUEUE</span><h3>待结算事件</h3></div></div><div id="event-queue" class="stack-list"></div></section>
-            <section class="panel"><div class="panel-title"><div><span class="eyebrow">DEATH REVIEW</span><h3>死亡与击杀奖励</h3></div></div><div id="death-review" class="stack-list"></div></section>
+            <section id="event-queue-panel" class="panel"><div class="panel-title"><div><span class="eyebrow">RESOLUTION QUEUE</span><h3>待结算事件</h3></div></div><div id="event-queue" class="stack-list"></div></section>
+            <section id="death-review-panel" class="panel"><div class="panel-title"><div><span class="eyebrow">DEATH REVIEW</span><h3>死亡与击杀奖励</h3></div></div><div id="death-review" class="stack-list"></div></section>
           </div>
           <div class="two-column">
-            <section class="panel"><div class="panel-title"><div><span class="eyebrow">PUBLIC QUEUE</span><h3>待发布公告</h3></div></div><div id="public-queue" class="stack-list"></div></section>
+            <section id="public-queue-panel" class="panel"><div class="panel-title"><div><span class="eyebrow">PUBLIC QUEUE</span><h3>待发布公告</h3></div></div><div id="public-queue" class="stack-list"></div></section>
             <section class="panel"><div class="panel-title"><div><span class="eyebrow">AUDIT LOG</span><h3>裁判日志</h3></div></div><div id="audit-log" class="audit-log"></div></section>
           </div>
         </section>
@@ -205,7 +337,7 @@
               <div class="panel-title"><div><span class="eyebrow">GUIDE</span><h3>裁判上手路线</h3></div><span id="demo-status" class="badge neutral">未开始</span></div>
               <ol class="demo-steps">
                 <li><strong>创建演示局</strong><span>生成10人沙盒局，自动开启Debug，方便试错和撤销。</span></li>
-                <li><strong>载入行动</strong><span>进入第1天夜晚行动，并把规范行动文本填入回合控制。</span></li>
+                <li><strong>载入行动</strong><span>第1天白天已由系统完成；进入夜晚行动回合并填入规范行动文本。</span></li>
                 <li><strong>执行移动</strong><span>自动解析、生成移动预览并确认移动，随后查看私密讨论组。</span></li>
                 <li><strong>注入事件</strong><span>加入裁判备注、伤害和逃生事件，演示事件队列的应用/跳过/改判。</span></li>
                 <li><strong>发布公告</strong><span>把一条待发布公告推到玩家公屏，验证公屏不泄露私密字段。</span></li>
@@ -224,7 +356,7 @@
               <div id="demo-check-results" class="check-list"><p class="empty">尚未运行自检。</p></div>
               <div class="demo-tip">
                 <strong>建议玩法：</strong>
-                <p>第一次培训时先“一键跑完整演示”，再让裁判手动撤销、重做、应用事件、编辑公告、打开玩家公屏。正式开局前刷新页面或创建新游戏即可离开演示沙盒。</p>
+                <p>先“一键跑完整演示”了解结果，再重新创建演示局，只按顶部导演台主按钮走一遍。第二遍可删掉一名玩家行动观察“默认挂机”提示，再重复提交一名玩家行动观察流程阻断；随后练习撤销、重做和公告更正。</p>
               </div>
             </section>
           </div>
@@ -255,6 +387,7 @@
   <div id="toast" class="toast" role="status"></div>
   <script src="rules-data.js"></script>
   <script src="rules-core.js"></script>
+  <script src="workflow-guide.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

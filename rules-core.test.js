@@ -45,6 +45,9 @@ test("解析规定格式、全角括号、电梯与缺交", () => {
   assert.equal(parsed.find((item) => item.playerId === "p2").action.targetFloor, 9);
   const missing = Core.parseActionText("玩家1 上楼", game.players);
   assert.equal(missing.filter((item) => item.missing).length, 2);
+  assert.equal(missing.filter((item) => item.defaulted && item.valid && item.action.kind === "stay").length, 2);
+  const preview = Core.previewMovements(game, missing);
+  assert.equal(preview.filter((item) => ["p2", "p3"].includes(item.playerId) && item.ok && item.fromFloor === item.toFloor).length, 2);
 });
 
 test("重复提交不会静默覆盖", () => {
@@ -176,6 +179,8 @@ test("多栖息地访问任一处即可通过日末检查", () => {
   player.roomId = "broadcast";
   player.visitedHabitatDay = true;
   const hp = player.stats.hp;
+  game.meta.phase = "night";
+  game.meta.stage = "resolution";
   Core.endDay(game);
   assert.equal(player.status, "alive");
   assert.equal(player.stats.hp, hp);
@@ -185,6 +190,8 @@ test("第5天结束后地下室关闭", () => {
   const game = state(2);
   game.meta.day = 5;
   game.players.forEach((player) => { player.visitedHabitatDay = true; });
+  game.meta.phase = "night";
+  game.meta.stage = "resolution";
   Core.endDay(game);
   assert.equal(Core.getRoom(game, "basement").closed, true);
 });
@@ -232,19 +239,79 @@ test("规则数据完整包含18角色与规则原文中的19个房间且标识�
 
 test("第1天每日技能后进入夜晚，后续日先进入白天行动", () => {
   const game = state(2);
+  assert.deepEqual(Core.actionRoundStatus(game), { dayAction: "system", nightAction: "pending" });
   let result = Core.advancePhase(game);
   assert.equal(result.initialSetup, true);
   assert.equal(game.meta.phase, "night");
   assert.equal(game.meta.stage, "movement");
+  assert.deepEqual(Core.actionRoundStatus(game), { dayAction: "system", nightAction: "active" });
+  assert.throws(() => Core.advancePhase(game), /夜晚行动回合尚未完成事件结算/);
   game.players.forEach((player) => { player.visitedHabitatDay = true; });
+  game.meta.stage = "resolution";
   Core.advancePhase(game);
   assert.equal(game.meta.day, 2);
   assert.equal(game.meta.phase, "day");
   assert.equal(game.meta.stage, "daily");
+  assert.deepEqual(Core.actionRoundStatus(game), { dayAction: "pending", nightAction: "pending" });
   result = Core.advancePhase(game);
   assert.equal(result.dailyCompleted, true);
   assert.equal(game.meta.phase, "day");
   assert.equal(game.meta.stage, "movement");
+  assert.deepEqual(Core.actionRoundStatus(game), { dayAction: "active", nightAction: "pending" });
+});
+
+test("白天完整结算后只进入夜晚，返巢与日末消耗仅在夜晚结束后检查", () => {
+  const game = state(2);
+  assert.throws(() => Core.endDay(game), /只有夜晚行动回合完成事件结算后/);
+  Core.advancePhase(game);
+  game.meta.stage = "resolution";
+  Core.advancePhase(game);
+  Core.advancePhase(game);
+  const [safe, doomed] = game.players;
+  safe.visitedHabitatDay = false;
+  doomed.visitedHabitatDay = false;
+  const hpBefore = doomed.stats.hp;
+
+  game.meta.stage = "resolution";
+  let result = Core.advancePhase(game);
+  assert.equal(result.completedRound, "day");
+  assert.equal(result.nextRound, "night");
+  assert.equal(game.meta.day, 2);
+  assert.equal(game.meta.phase, "night");
+  assert.equal(doomed.status, "alive");
+  assert.equal(doomed.stats.hp, hpBefore);
+  assert.deepEqual(Core.actionRoundStatus(game), { dayAction: "completed", nightAction: "active" });
+
+  safe.visitedHabitatDay = true;
+  game.meta.stage = "resolution";
+  result = Core.advancePhase(game);
+  assert.equal(result.endedDay, true);
+  assert.equal(result.completedRound, "night");
+  assert.equal(game.meta.day, 3);
+  assert.equal(safe.status, "alive");
+  assert.equal(doomed.status, "dead");
+  assert.match(doomed.death.cause, /精神崩溃/);
+});
+
+test("玩家可以在白天和夜晚两个回合都停留在栖息地", () => {
+  const game = state(1);
+  Core.advancePhase(game);
+  game.meta.stage = "resolution";
+  Core.advancePhase(game);
+  Core.advancePhase(game);
+  const player = game.players[0];
+
+  for (const phase of ["day", "night"]) {
+    const parsed = Core.parseActionText(`${player.name} 停留`, game.players);
+    const preview = Core.previewMovements(game, parsed);
+    Core.applyMovementPreview(game, preview);
+    assert.equal(player.visitedHabitatDay, true);
+    game.meta.stage = "resolution";
+    Core.advancePhase(game);
+    if (phase === "day") assert.equal(game.meta.phase, "night");
+  }
+  assert.equal(player.status, "alive");
+  assert.equal(game.meta.day, 3);
 });
 
 test("11层投票禁止自投并按最高地位投票者发动攻击", () => {
@@ -491,4 +558,17 @@ test("裁判界面脚本引用的固定ID全部存在于HTML", () => {
   const referenced = [...app.matchAll(/\$\("#([A-Za-z0-9_-]+)"\)/g)].map((match) => match[1]);
   const missing = [...new Set(referenced)].filter((id) => !ids.has(id));
   assert.deepEqual(missing, []);
+});
+
+test("首次使用指引包含功能、标准流程、演示教程和注意事项", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  for (const id of ["tab-guide", "guide-enter-tool", "guide-open-demo", "guide-enter-once", "guide-demo-cta"]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  for (const text of ["这个工具能做什么", "一局游戏怎么操作", "测试演示模式怎么用", "重要注意事项", "默认挂机", "一天有两个独立行动回合", "公告发布后不可伪装撤回"]) {
+    assert.ok(html.includes(text), `指引缺少：${text}`);
+  }
+  assert.match(app, /whitebear-guide-seen-v1/);
+  assert.match(app, /activeTab = guideSeen \? defaultWorkspaceTab : "guide"/);
 });
