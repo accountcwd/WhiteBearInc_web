@@ -218,6 +218,35 @@ test("存档版本与规则版本校验", () => {
   assert.equal(Core.validateSave(game).ok, false);
 });
 
+test("存档结构校验拒绝缺字段和无效引用", () => {
+  const minimal = { schema: "white-bear-save", saveVersion: Rules.SAVE_VERSION, meta: { ruleVersion: Rules.RULE_VERSION } };
+  assert.equal(Core.validateSave(minimal).ok, false);
+
+  const game = state(2);
+  game.players[0].roomId = "missing-room";
+  const result = Core.validateSave(game);
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /位置不存在/);
+});
+
+test("图书管理员离馆时获得进入图书馆角色的私密提示", () => {
+  const game = state(18);
+  const librarian = game.players.find((player) => player.roleId === "librarian");
+  const visitor = game.players.find((player) => player.roleId === "coach");
+  librarian.roomId = "gym";
+  visitor.roomId = "gym";
+  const preview = [
+    { playerId: librarian.id, fromRoomId: "gym", fromFloor: 4, toRoomId: "gym", toFloor: 4, ok: true, reason: "停留", cost: 0, action: { kind: "stay" } },
+    { playerId: visitor.id, fromRoomId: "gym", fromFloor: 4, toRoomId: "library", toFloor: 5, ok: true, reason: "上楼", cost: 0, action: { kind: "up" } }
+  ];
+  Core.applyMovementPreview(game, preview);
+  assert.equal(game.round.privateNotices.length, 1);
+  assert.equal(game.round.privateNotices[0].recipientId, librarian.id);
+  assert.match(game.round.privateNotices[0].text, new RegExp(visitor.name));
+  assert.equal(game.events.at(-1).type, "private-intel");
+  assert.equal(Core.publicProjection(game).announcements.length, 0);
+});
+
 test("混战队列按角色原始楼层降序", () => {
   const game = state(3);
   const pairs = [
@@ -571,4 +600,30 @@ test("首次使用指引包含功能、标准流程、演示教程和注意事�
   }
   assert.match(app, /whitebear-guide-seen-v1/);
   assert.match(app, /activeTab = guideSeen \? defaultWorkspaceTab : "guide"/);
+});
+
+test("高频裁判录入使用页面内弹窗且不再调用原生prompt", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  for (const id of ["decision-modal", "decision-form", "decision-title", "decision-fields", "decision-confirm"]) {
+    assert.match(html, new RegExp(`id="${id}"`));
+  }
+  assert.doesNotMatch(app, /\bprompt\s*\(/);
+  assert.match(app, /async function floorPayload/);
+  assert.match(app, /目标范围已经限定为同一空间/);
+});
+
+test("历史模块在主程序前加载且计时结束进入可撤销提交", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const app = fs.readFileSync(path.join(__dirname, "app.js"), "utf8");
+  assert.ok(html.indexOf("history-store.js") < html.indexOf("app.js"));
+  const timerBlock = app.slice(app.indexOf("function tickTimer"), app.indexOf("function bindEvents"));
+  assert.match(timerBlock, /commit\("阶段计时结束"/);
+});
+
+test("交付脚本只复制明确运行文件并包含历史模块", () => {
+  const script = fs.readFileSync(path.join(__dirname, "build-delivery.ps1"), "utf8");
+  assert.match(script, /\$runtimeFiles\s*=\s*@\(/);
+  assert.match(script, /"history-store\.js"/);
+  assert.doesNotMatch(script, /Copy-Item[^\r\n]+\$repoRoot[^\r\n]+-Recurse/);
 });

@@ -4,6 +4,7 @@
   "private": true,
   "description": "白熊公司0.2本地裁判辅助工具",
   "scripts": {
-    "test": "node --test rules-core.test.js workflow-guide.test.js"
+    "test": "node --test rules-core.test.js history-store.test.js workflow-guide.test.js",
+    "check": "node --check rules-core.js && node --check history-store.js && node --check workflow-guide.js && node --check app.js && npm test"
   }
 }

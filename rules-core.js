@@ -168,6 +168,7 @@
       elevatorBlockedBy: null,
       destinationSwaps: [],
       eventQueue: [],
+      privateNotices: [],
       notes: []
     };
   }
@@ -382,6 +383,29 @@
       const text = `${player.name}：${item.reason}，${item.fromFloor}层 → ${effectiveFloor(state, player)}层${item.cost ? `，体力-${item.cost}` : ""}`;
       state.events.push(makeEvent("movement", text, { playerId: player.id }));
       applied.push(text);
+    }
+    const libraryArrivals = preview
+      .filter((item) => item.ok && item.fromRoomId !== "library" && item.toRoomId === "library")
+      .map((item) => getPlayer(state, item.playerId))
+      .filter((player) => isActive(player) && !player.invisible);
+    const librariansAway = state.players.filter((player) => isActive(player) && hasRoleSkill(player, "librarian") && player.roomId !== "library");
+    state.round.privateNotices = Array.isArray(state.round.privateNotices) ? state.round.privateNotices : [];
+    for (const librarian of librariansAway) {
+      if (!libraryArrivals.length) continue;
+      const names = libraryArrivals.map((player) => player.name).join("、");
+      const notice = {
+        id: uid("private"),
+        recipientId: librarian.id,
+        type: "librarian-entry",
+        text: `私密转告${librarian.name}：本回合进入图书休息区的角色为${names}。`,
+        ruleRef: "角色-图书管理员",
+        createdAt: now()
+      };
+      state.round.privateNotices.push(notice);
+      state.events.push(makeEvent("private-intel", notice.text, {
+        recipientId: librarian.id,
+        ruleRef: notice.ruleRef
+      }));
     }
     state.round.movementPreview = clone(preview);
     state.round.movementApplied = true;
@@ -1018,9 +1042,64 @@
 
   function validateSave(save) {
     const state = save && save.state ? save.state : save;
-    if (!state || state.schema !== "white-bear-save") return { ok: false, reason: "不是白熊公司存档" };
-    if (state.saveVersion !== Rules.SAVE_VERSION) return { ok: false, reason: `存档版本${state.saveVersion}与当前版本${Rules.SAVE_VERSION}不兼容` };
-    if (state.meta.ruleVersion !== Rules.RULE_VERSION) return { ok: false, reason: `规则版本${state.meta.ruleVersion}与当前0.2不一致` };
+    const fail = (reason) => ({ ok: false, reason });
+    const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
+    const isString = (value) => typeof value === "string" && value.trim().length > 0;
+    const isFiniteNumber = (value) => typeof value === "number" && Number.isFinite(value);
+    if (!state || state.schema !== "white-bear-save") return fail("不是白熊公司存档");
+    if (state.saveVersion !== Rules.SAVE_VERSION) return fail(`存档版本${state.saveVersion}与当前版本${Rules.SAVE_VERSION}不兼容`);
+    if (!isObject(state.meta)) return fail("存档缺少meta状态");
+    if (state.meta.ruleVersion !== Rules.RULE_VERSION) return fail(`规则版本${state.meta.ruleVersion}与当前${Rules.RULE_VERSION}不一致`);
+    if (!Number.isInteger(state.meta.day) || state.meta.day < 1) return fail("存档天数无效");
+    if (!['day', 'night'].includes(state.meta.phase)) return fail("存档昼夜阶段无效");
+    if (!["daily", "movement", "interaction", "resolution", "final"].includes(state.meta.stage)) return fail("存档流程节点无效");
+    if (!Array.isArray(state.players) || !state.players.length) return fail("存档缺少玩家列表");
+    if (!Array.isArray(state.rooms) || !state.rooms.length) return fail("存档缺少楼层列表");
+
+    const roomIds = new Set();
+    const floors = new Set();
+    for (const room of state.rooms) {
+      if (!isObject(room) || !isString(room.id) || !Rules.roomById[room.id]) return fail("存档包含无效楼层");
+      if (roomIds.has(room.id)) return fail(`楼层ID重复：${room.id}`);
+      if (!isFiniteNumber(room.currentFloor) || floors.has(room.currentFloor)) return fail(`楼层数字无效或重复：${room.currentFloor}`);
+      if (!Array.isArray(room.corpses)) return fail(`楼层尸体列表无效：${room.id}`);
+      roomIds.add(room.id);
+      floors.add(room.currentFloor);
+    }
+    if (Rules.rooms.some((room) => !roomIds.has(room.id))) return fail("存档楼层定义不完整");
+
+    const playerIds = new Set();
+    const playerNames = new Set();
+    const numericStats = ["hp", "maxHp", "str", "int", "sta", "maxSta"];
+    for (const player of state.players) {
+      if (!isObject(player) || !isString(player.id) || !isString(player.name)) return fail("存档包含无效玩家");
+      if (playerIds.has(player.id) || playerNames.has(player.name)) return fail(`玩家ID或名称重复：${player.name}`);
+      if (!Rules.roleById[player.roleId]) return fail(`玩家角色无效：${player.name}`);
+      if (!["alive", "dead", "escaped"].includes(player.status)) return fail(`玩家状态无效：${player.name}`);
+      if (!isObject(player.base) || !isObject(player.stats) || numericStats.some((key) => !isFiniteNumber(player.stats[key]))) return fail(`玩家属性无效：${player.name}`);
+      if (!roomIds.has(player.roomId)) return fail(`玩家位置不存在：${player.name}`);
+      if (!Array.isArray(player.habitats) || !player.habitats.length || player.habitats.some((id) => !roomIds.has(id))) return fail(`玩家栖息地无效：${player.name}`);
+      if (!Array.isArray(player.visitedRooms) || player.visitedRooms.some((id) => !roomIds.has(id))) return fail(`玩家访问记录无效：${player.name}`);
+      if (!isObject(player.items) || !isObject(player.skills) || !Array.isArray(player.modifiers) || !Array.isArray(player.statuses) || !Array.isArray(player.attackedFeng)) return fail(`玩家资源或技能结构无效：${player.name}`);
+      playerIds.add(player.id);
+      playerNames.add(player.name);
+    }
+    for (const room of state.rooms) {
+      if (room.corpses.some((id) => !playerIds.has(id))) return fail(`楼层尸体引用无效：${room.id}`);
+    }
+
+    if (!isObject(state.round)) return fail("存档缺少回合状态");
+    for (const key of ["submissions", "movementPreview", "destinationSwaps", "eventQueue", "notes"]) {
+      if (!Array.isArray(state.round[key])) return fail(`回合字段无效：${key}`);
+    }
+    if (state.round.privateNotices != null && !Array.isArray(state.round.privateNotices)) return fail("回合私密提示无效");
+    if (!isObject(state.round.usedFloorEffects)) return fail("楼层效果使用记录无效");
+    for (const key of ["events", "publicQueue", "published", "dice", "ranking", "pendingDeaths"]) {
+      if (!Array.isArray(state[key])) return fail(`存档字段无效：${key}`);
+    }
+    if (state.ranking.some((id) => !playerIds.has(id)) || state.pendingDeaths.some((item) => !isObject(item) || !playerIds.has(item.playerId))) return fail("存档包含无效玩家引用");
+    if (!isObject(state.timer) || !isFiniteNumber(state.timer.duration) || !isFiniteNumber(state.timer.remaining)) return fail("计时器状态无效");
+    if (!isObject(state.settings)) return fail("存档缺少规则设置");
     return { ok: true, state };
   }
 

@@ -4,12 +4,14 @@
   const Rules = window.WhiteBearRules;
   const Core = window.WhiteBearCore;
   const Workflow = window.WhiteBearWorkflow;
+  const History = window.WhiteBearHistory;
   const STORAGE_KEY = "whitebear-console-v1";
   const PUBLIC_KEY = "whitebear-public-v1";
   const NAMED_KEY = "whitebear-named-saves-v1";
   const GUIDE_KEY = "whitebear-guide-seen-v1";
   const DIRECTOR_COLLAPSE_KEY = "whitebear-director-collapsed-v1";
   const MAX_HISTORY = 160;
+  const STORAGE_BUDGET = 3600000;
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
   const esc = (value) => String(value == null ? "" : value)
@@ -23,6 +25,8 @@
   let activeTab = "setup";
   let demoChecks = [];
   let directorCollapsed = false;
+  let decisionResolver = null;
+  let decisionFields = [];
   let appData = { state: null, past: [], future: [], branches: [] };
 
   function toast(message, error) {
@@ -32,6 +36,76 @@
     el.className = `toast show${error ? " error" : ""}`;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.className = "toast"; }, 2800);
+  }
+
+  function closeDecision(value) {
+    const modal = $("#decision-modal");
+    if (modal) modal.classList.add("hidden");
+    const resolve = decisionResolver;
+    decisionResolver = null;
+    decisionFields = [];
+    if (resolve) resolve(value);
+  }
+
+  function decisionOption(option) {
+    return typeof option === "object" ? option : { value: option, label: option };
+  }
+
+  function renderDecisionField(field) {
+    const dependency = field.showWhen ? ` data-show-name="${esc(field.showWhen.name)}" data-show-value="${esc(field.showWhen.value)}"` : "";
+    const required = field.required ? " required" : "";
+    const options = (field.options || []).map(decisionOption);
+    let control = "";
+    if (field.type === "select") {
+      control = `<select name="${esc(field.name)}"${required}>${field.placeholder ? `<option value="">${esc(field.placeholder)}</option>` : ""}${options.map((option) => `<option value="${esc(option.value)}"${String(option.value) === String(field.value == null ? "" : field.value) ? " selected" : ""}>${esc(option.label)}</option>`).join("")}</select>`;
+    } else if (field.type === "textarea") {
+      control = `<textarea name="${esc(field.name)}" placeholder="${esc(field.placeholder || "")}"${required}>${esc(field.value || "")}</textarea>`;
+    } else {
+      control = `<input name="${esc(field.name)}" type="${esc(field.type || "text")}" value="${esc(field.value == null ? "" : field.value)}"${field.min != null ? ` min="${esc(field.min)}"` : ""}${field.max != null ? ` max="${esc(field.max)}"` : ""}${field.placeholder ? ` placeholder="${esc(field.placeholder)}"` : ""}${required}>`;
+    }
+    return `<label class="decision-field"${dependency}><span>${esc(field.label)}</span>${control}${field.helper ? `<small>${esc(field.helper)}</small>` : ""}</label>`;
+  }
+
+  function updateDecisionDependencies() {
+    const form = $("#decision-form");
+    if (!form) return;
+    $$('[data-show-name]', form).forEach((field) => {
+      const source = form.elements[field.dataset.showName];
+      const visible = source && String(source.value) === field.dataset.showValue;
+      field.classList.toggle("hidden", !visible);
+      $$('input, select, textarea', field).forEach((control) => { control.disabled = !visible; });
+    });
+  }
+
+  function askDecision(config) {
+    if (decisionResolver) closeDecision(null);
+    decisionFields = config.fields || [];
+    $("#decision-kicker").textContent = config.kicker || "REFEREE DECISION";
+    $("#decision-title").textContent = config.title || "裁判确认";
+    $("#decision-summary").textContent = config.summary || "请核对本次结算参数。";
+    $("#decision-confirm").textContent = config.confirmLabel || "确认";
+    const rule = $("#decision-rule");
+    rule.textContent = config.rule || "";
+    rule.classList.toggle("hidden", !config.rule);
+    $("#decision-fields").innerHTML = decisionFields.map(renderDecisionField).join("");
+    const modal = $("#decision-modal");
+    modal.classList.remove("hidden");
+    updateDecisionDependencies();
+    $("#decision-form").onchange = updateDecisionDependencies;
+    $("#decision-form").onsubmit = (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget).entries());
+      for (const field of decisionFields) if (field.type === "number" && data[field.name] !== undefined) data[field.name] = Number(data[field.name]);
+      closeDecision(data);
+    };
+    $("#decision-cancel").onclick = () => closeDecision(null);
+    $("#decision-close").onclick = () => closeDecision(null);
+    modal.onclick = (event) => { if (event.target === modal) closeDecision(null); };
+    requestAnimationFrame(() => {
+      const first = $('input:not(:disabled), select:not(:disabled), textarea:not(:disabled)', $("#decision-form"));
+      if (first) first.focus();
+    });
+    return new Promise((resolve) => { decisionResolver = resolve; });
   }
 
   function setDirectorCollapsed(collapsed, remember = true) {
@@ -149,7 +223,7 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.state && Core.validateSave(parsed.state).ok) appData = parsed;
+        if (parsed && parsed.state && Core.validateSave(parsed.state).ok) appData = History.normalizeAppData(parsed);
       }
     } catch (error) {
       console.warn(error);
@@ -158,13 +232,18 @@
     appData.past = Array.isArray(appData.past) ? appData.past : [];
     appData.future = Array.isArray(appData.future) ? appData.future : [];
     appData.branches = Array.isArray(appData.branches) ? appData.branches : [];
+    appData = History.normalizeAppData(appData);
   }
 
   function persist() {
     if (appData.state) appData.state.meta.updatedAt = new Date().toISOString();
     try {
+      const compacted = History.pruneToBudget(appData, STORAGE_BUDGET, 24);
+      if (!compacted.withinBudget) throw new Error("自动存档超过安全容量");
       localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
-      $("#save-status").textContent = appData.state ? `已自动保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` : "等待开局";
+      const prunedCount = compacted.past + compacted.future + compacted.branches;
+      $("#save-status").textContent = appData.state ? `已自动保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}${prunedCount ? " · 历史已压缩" : ""}` : "等待开局";
+      if (prunedCount) console.warn("为保证自动保存容量，已清理较旧历史", compacted);
     } catch (error) {
       toast("浏览器自动保存空间不足，请立即导出JSON", true);
       console.error(error);
@@ -196,15 +275,10 @@
       return false;
     }
     if (appData.future.length) {
-      appData.branches.push({
-        id: `branch-${Date.now()}`,
-        createdAt: new Date().toISOString(),
-        from: label,
-        snapshots: clone(appData.future)
-      });
+      appData.branches.push(History.branchFromFuture(before, appData.future, label));
       appData.branches = appData.branches.slice(-6);
     }
-    appData.past.push({ label, at: new Date().toISOString(), state: before });
+    appData.past.push(History.createEntry(label, before, appData.state));
     appData.past = appData.past.slice(-MAX_HISTORY);
     appData.future = [];
     persist();
@@ -216,8 +290,8 @@
   function undo() {
     const item = appData.past.pop();
     if (!item || !appData.state) return toast("没有可撤销操作", true);
-    appData.future.push({ label: `重做：${item.label}`, at: new Date().toISOString(), state: clone(appData.state) });
-    appData.state = item.state;
+    appData.future.push(item);
+    appData.state = History.undoState(appData.state, item);
     persist();
     renderAll();
     toast(`已撤销：${item.label}`);
@@ -226,8 +300,8 @@
   function redo() {
     const item = appData.future.pop();
     if (!item || !appData.state) return toast("没有可重做操作", true);
-    appData.past.push({ label: item.label.replace(/^重做：/, ""), at: new Date().toISOString(), state: clone(appData.state) });
-    appData.state = item.state;
+    appData.state = History.redoState(appData.state, item);
+    appData.past.push(item);
     persist();
     renderAll();
     toast(item.label);
@@ -666,7 +740,12 @@
       return;
     }
     const groups = Core.discussionGroups(state, true);
-    root.innerHTML = groups.map((group) => {
+    const privateNotices = Array.isArray(state.round.privateNotices) ? state.round.privateNotices : [];
+    const noticeHtml = privateNotices.length ? `<section class="private-intel-panel">
+      <div class="panel-title"><div><span class="eyebrow">PRIVATE INTELLIGENCE</span><h3>本回合私密转告</h3></div><span class="badge warning">仅裁判可见</span></div>
+      ${privateNotices.map((notice) => `<article class="private-intel"><strong>${esc(notice.text)}</strong><small>${esc(notice.ruleRef || "私密规则提示")}</small></article>`).join("")}
+    </section>` : "";
+    root.innerHTML = noticeHtml + groups.map((group) => {
       const roomDef = Rules.roomById[group.room.id];
       const isVote = group.room.id === "un" && group.members.length > 1;
       const members = group.members.map((member) => {
@@ -689,34 +768,61 @@
     }).join("");
   }
 
-  function floorPayload(roomId, player) {
-    const diceValue = () => {
-      const source = (prompt("骰子来源：builtin / manual", "builtin") || "builtin").trim();
-      if (source === "builtin") {
-        const values = new Uint32Array(1);
-        crypto.getRandomValues(values);
-        return { roll: (values[0] % 6) + 1, source: "builtin" };
-      }
-      return { roll: Number(prompt("录入实体骰点1-6", "6")), source: "manual" };
+  function builtinDie() {
+    const values = new Uint32Array(1);
+    crypto.getRandomValues(values);
+    return (values[0] % 6) + 1;
+  }
+
+  async function floorPayload(roomId, player) {
+    const room = Rules.roomById[roomId];
+    const common = {
+      kicker: `${room.ruleRef} · ${player.name}`,
+      title: `录入${room.name}效果`,
+      summary: "系统会先把本次选择加入事件队列，正式应用时仍可撤销。",
+      rule: room.effect,
+      confirmLabel: "加入结算队列"
     };
-    if (roomId === "ceo") return { stat: (prompt("支付属性：hp / str / int", "str") || "str").trim() };
-    if (roomId === "monitor") return { note: prompt("填写监控查询与裁判私密结果", "") || "" };
+    if (roomId === "ceo") {
+      const values = await askDecision({ ...common, fields: [{ name: "stat", label: "支付哪项属性", type: "select", value: "str", required: true, options: [{ value: "hp", label: `血量（当前${player.stats.hp}）` }, { value: "str", label: `武力（当前${player.stats.str}）` }, { value: "int", label: `智力（当前${player.stats.int}）` }] }] });
+      return values;
+    }
+    if (roomId === "monitor") return askDecision({ ...common, fields: [{ name: "note", label: "监控查询与裁判私密结果", type: "textarea", required: true, placeholder: "例如：查询玩家A位置；私密告知裁判结果……" }] });
     if (roomId === "sky") {
-      const mode = (prompt("重置选项：str / int / both / modifiers", "both") || "both").trim();
-      return { resetStr: mode === "str" || mode === "both", resetInt: mode === "int" || mode === "both", clearModifierIds: mode === "modifiers" ? player.modifiers.map((mod) => mod.id) : [] };
+      const values = await askDecision({ ...common, fields: [{ name: "mode", label: "需要清除的属性来源", type: "select", value: "both", required: true, options: [{ value: "str", label: "恢复武力" }, { value: "int", label: "恢复智力" }, { value: "both", label: "同时恢复武力和智力" }, { value: "modifiers", label: `清除全部属性变化来源（${player.modifiers.length}项）` }] }] });
+      if (!values) return null;
+      return { resetStr: values.mode === "str" || values.mode === "both", resetInt: values.mode === "int" || values.mode === "both", clearModifierIds: values.mode === "modifiers" ? player.modifiers.map((mod) => mod.id) : [] };
     }
     if (roomId === "broadcast") {
-      const mode = (prompt("输入 rescue 申请外援，或直接填写广播内容", "rescue") || "").trim();
-      if (mode === "rescue") return { mode, ...diceValue() };
-      return { mode: "broadcast", message: mode };
+      const values = await askDecision({ ...common, fields: [
+        { name: "mode", label: "本次用途", type: "select", value: "rescue", required: true, options: [{ value: "rescue", label: `申请外援（当前成功${player.items.rescue}/3）` }, { value: "broadcast", label: "发布广播消息" }] },
+        { name: "message", label: "广播内容", type: "textarea", required: true, showWhen: { name: "mode", value: "broadcast" }, placeholder: "200字以内" },
+        { name: "source", label: "骰点来源", type: "select", value: "builtin", required: true, showWhen: { name: "mode", value: "rescue" }, options: [{ value: "builtin", label: "系统掷骰" }, { value: "manual", label: "录入实体骰" }] },
+        { name: "roll", label: "实体骰点", type: "number", value: 6, min: 1, max: 6, required: true, helper: "选择系统掷骰时忽略此数值。", showWhen: { name: "mode", value: "rescue" } }
+      ] });
+      if (!values) return null;
+      return values.mode === "rescue" ? { mode: "rescue", source: values.source, roll: values.source === "builtin" ? builtinDie() : values.roll } : { mode: "broadcast", message: values.message.slice(0, 200) };
     }
-    if (roomId === "chemical") return { craft: confirm("获得化学物后，若数量足够是否立即合成剧毒物？") };
-    if (roomId === "logistics") return diceValue();
+    if (roomId === "chemical") {
+      const values = await askDecision({ ...common, fields: [{ name: "craft", label: "材料足够时是否立即合成剧毒物", type: "select", value: "yes", required: true, options: [{ value: "yes", label: "是，立即合成" }, { value: "no", label: "否，保留化学物" }] }] });
+      return values ? { craft: values.craft === "yes" } : null;
+    }
+    if (roomId === "logistics") {
+      const values = await askDecision({ ...common, fields: [
+        { name: "source", label: "骰点来源", type: "select", value: "builtin", required: true, options: [{ value: "builtin", label: "系统掷骰" }, { value: "manual", label: "录入实体骰" }] },
+        { name: "roll", label: "实体骰点", type: "number", value: 6, min: 1, max: 6, required: true, helper: "选择系统掷骰时忽略此数值。" }
+      ] });
+      return values ? { source: values.source, roll: values.source === "builtin" ? builtinDie() : values.roll } : null;
+    }
     if (roomId === "entertainment") {
-      const choice = (prompt("选择：bubble / swapSelf / swapTarget", "bubble") || "bubble").trim();
-      return { choice, targetId: choice === "swapTarget" ? prompt("填写目标玩家ID（可在玩家状态页查看）", "") : null };
+      const targets = appData.state.players.filter((item) => item.status === "alive" && item.id !== player.id).map((item) => ({ value: item.id, label: `${item.name} · 血${item.stats.hp} 武${item.stats.str} 智${item.stats.int}` }));
+      const values = await askDecision({ ...common, fields: [
+        { name: "choice", label: "选择娱乐室奖励", type: "select", value: "bubble", required: true, options: [{ value: "bubble", label: "获得奇妙泡泡" }, { value: "swapSelf", label: "永久交换自身武力与智力" }, { value: "swapTarget", label: "支付1体力，交换另一角色武力与智力" }] },
+        { name: "targetId", label: "目标角色", type: "select", required: true, placeholder: "请选择目标", options: targets, showWhen: { name: "choice", value: "swapTarget" } }
+      ] });
+      return values ? { choice: values.choice, targetId: values.choice === "swapTarget" ? values.targetId : null } : null;
     }
-    return {};
+    return askDecision({ ...common, fields: [] });
   }
 
   function renderPlayers() {
@@ -849,7 +955,7 @@
       return `<article class="stack-item"><header><h4>${esc(item.label)}</h4><span>${esc(new Date(item.at).toLocaleString("zh-CN"))}</span></header><button class="restore-history small" data-index="${index}" type="button">恢复到此操作之前</button></article>`;
     }).join("") : `<p class="empty">暂无操作历史</p>`;
     renderNamedSaves();
-    $("#branch-list").innerHTML = appData.branches.length ? `<div class="panel-title"><h3>保留分支</h3></div>${appData.branches.slice().reverse().map((branch) => `<article class="stack-item"><header><h4>${esc(branch.from)}</h4><span class="badge neutral">${branch.snapshots.length}节点</span></header><p>${esc(new Date(branch.createdAt).toLocaleString("zh-CN"))}</p><button class="restore-branch small" data-id="${branch.id}" type="button">恢复分支末端</button></article>`).join("")}` : "";
+    $("#branch-list").innerHTML = appData.branches.length ? `<div class="panel-title"><h3>保留分支</h3></div>${appData.branches.slice().reverse().map((branch) => `<article class="stack-item"><header><h4>${esc(branch.from)}</h4><span class="badge neutral">${Number(branch.steps || 1)}节点</span></header><p>${esc(new Date(branch.createdAt).toLocaleString("zh-CN"))}</p><button class="restore-branch small" data-id="${branch.id}" type="button">恢复分支末端</button></article>`).join("")}` : "";
   }
 
   function getNamedSaves() {
@@ -970,25 +1076,25 @@
   }
 
   function createDemoGame(force) {
-    if (appData.state && !force && !confirm("创建演示局会替换当前界面状态。建议先保存或导出当前局面。继续吗？")) return;
-    const previousBranches = appData.branches || [];
-    const branch = appData.state ? {
-      id: `branch-demo-${Date.now()}`,
-      createdAt: new Date().toISOString(),
-      from: "进入测试演示模式前",
-      snapshots: [{ label: "演示前状态", at: new Date().toISOString(), state: clone(appData.state) }]
-    } : null;
-    const state = Core.createInitialState(demoRoster(), { debug: true, title: "白熊公司 · 测试演示局" });
-    markDemo(state, "已创建沙盒局");
-    state.publicQueue.push({ id: `demo-pub-${Date.now()}`, type: "notice", text: "演示公告：发布后才会出现在玩家公屏。", createdAt: new Date().toISOString(), published: false });
-    state.events.push(Core.makeEvent("demo", "测试演示模式已创建10人沙盒局。", { debug: true }));
-    appData = { state, past: [], future: [], branches: branch ? [...previousBranches, branch].slice(-6) : previousBranches };
-    setupRoster = state.players.map((player) => ({ name: player.name, roleId: player.roleId }));
-    activeTab = "demo";
-    demoChecks = [];
-    persist();
-    renderAll();
-    toast("演示局已创建，可继续载入行动");
+    try {
+      if (appData.state && !force && !confirm("创建演示局会替换当前界面状态。建议先保存或导出当前局面。继续吗？")) return;
+      const previousBranches = appData.branches || [];
+      const branch = appData.state ? History.stateBranch(appData.state, "进入测试演示模式前", "演示前状态") : null;
+      const state = Core.createInitialState(demoRoster(), { debug: true, title: "白熊公司 · 测试演示局" });
+      markDemo(state, "已创建沙盒局");
+      state.publicQueue.push({ id: `demo-pub-${Date.now()}`, type: "notice", text: "演示公告：发布后才会出现在玩家公屏。", createdAt: new Date().toISOString(), published: false });
+      state.events.push(Core.makeEvent("demo", "测试演示模式已创建10人沙盒局。", { debug: true }));
+      appData = { state, past: [], future: [], branches: branch ? [...previousBranches, branch].slice(-6) : previousBranches };
+      setupRoster = state.players.map((player) => ({ name: player.name, roleId: player.roleId }));
+      activeTab = "demo";
+      demoChecks = [];
+      persist();
+      renderAll();
+      toast("演示局已创建，可继续载入行动");
+    } catch (error) {
+      console.error(error);
+      toast(`演示局创建失败：${error.message || error}`, true);
+    }
   }
 
   function ensureDemoGame() {
@@ -1207,7 +1313,7 @@
     });
   }
 
-  function applyQueueEvent(id) {
+  async function applyQueueEvent(id) {
     if (appData.state && appData.state.meta.stage !== "resolution" && !appData.state.meta.debug) {
       return toast("请先在导演台确认交互录入完成，再开始应用事件队列", true);
     }
@@ -1217,15 +1323,32 @@
     if (current && current.kind === "combat") {
       const defender = Core.getPlayer(appData.state, current.payload.defenderId);
       if (defender && defender.skills.dodgeAvailable && (defender.roleId === "larry" || defender.skills.stolenRoleId === "larry")) {
-        dodge = confirm(`${defender.name}仍可发动一次“闪避”。本次是否使用？`);
+        const values = await askDecision({
+          kicker: "限定技能 · 闪避",
+          title: `是否让${defender.name}发动闪避？`,
+          summary: "这是一次性技能，确认使用后会立即消耗。",
+          rule: "被确定攻击后，可以躲避一次攻击；整局限定一次。",
+          fields: [{ name: "use", label: "本次裁定", type: "select", value: "no", required: true, options: [{ value: "no", label: "不使用，继续战斗" }, { value: "yes", label: "使用闪避并消耗次数" }] }],
+          confirmLabel: "确认裁定"
+        });
+        if (!values) return;
+        dodge = values.use === "yes";
       }
     }
     if (current && current.kind === "damage") {
       const target = Core.getPlayer(appData.state, current.payload.targetId);
       const wouldDie = target && (current.payload.lethalTag || target.stats.hp - Number(current.payload.amount || 1) <= 0);
       if (target && wouldDie && current.payload.lethalTag && target.items.armorAvailable && target.items.bubbleExpires !== null) {
-        protection = (prompt("目标同时可用防弹衣和泡泡。请选择 armor 或 bubble", "bubble") || "").trim();
-        if (!["armor", "bubble"].includes(protection)) return toast("必须选择 armor 或 bubble", true);
+        const values = await askDecision({
+          kicker: "致死伤害 · 防护选择",
+          title: `选择${target.name}消耗的防护`,
+          summary: `当前血量${target.stats.hp}；本次为致死性标签伤害，两种防护均可使用。`,
+          rule: "防弹衣只抵挡致死性标签；泡泡抵挡任何致命一击。多防护并存时由裁判选择。",
+          fields: [{ name: "protection", label: "消耗哪一项", type: "select", value: "bubble", required: true, options: [{ value: "bubble", label: "泡泡（适用范围更广）" }, { value: "armor", label: "防弹衣（仅抵挡致死性标签）" }] }],
+          confirmLabel: "确认防护消耗"
+        });
+        if (!values) return;
+        protection = values.protection;
       }
     }
     commit("应用事件队列项目", (state) => {
@@ -1292,14 +1415,22 @@
     }, appData.state.meta.debug);
   }
 
-  function namedSave() {
+  async function namedSave() {
     if (!appData.state) return toast("尚未开局", true);
-    const name = prompt("存档名称", `第${appData.state.meta.day}天-${phaseLabel(appData.state.meta.phase)}-${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`);
-    if (!name) return;
+    const values = await askDecision({
+      kicker: "LOCAL CHECKPOINT",
+      title: "保存命名检查点",
+      summary: "命名存档与自动历史分开保存，适合每天开始前或重大结算前手工留档。",
+      fields: [{ name: "name", label: "存档名称", type: "text", required: true, value: `第${appData.state.meta.day}天-${phaseLabel(appData.state.meta.phase)}-${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}` }],
+      confirmLabel: "保存检查点"
+    });
+    if (!values) return;
     const saves = getNamedSaves();
-    saves.push({ id: `save-${Date.now()}`, name, at: new Date().toISOString(), state: clone(appData.state) });
+    saves.push({ id: `save-${Date.now()}`, name: values.name.trim(), at: new Date().toISOString(), state: clone(appData.state) });
     try {
-      localStorage.setItem(NAMED_KEY, JSON.stringify(saves.slice(-12)));
+      const recent = saves.slice(-12);
+      if (History.serializedBytes(recent) > 1200000) throw new Error("命名存档超过安全容量");
+      localStorage.setItem(NAMED_KEY, JSON.stringify(recent));
       renderNamedSaves();
       toast("命名存档已保存");
     } catch (_) { toast("命名存档空间不足，请改用JSON导出", true); }
@@ -1309,8 +1440,8 @@
     if (!confirm("恢复到该历史节点？当前状态会保留为一个可恢复分支。")) return;
     const item = appData.past[index];
     if (!item) return;
-    appData.branches.push({ id: `branch-${Date.now()}`, createdAt: new Date().toISOString(), from: "历史恢复前状态", snapshots: [{ label: "恢复前", at: new Date().toISOString(), state: clone(appData.state) }] });
-    appData.state = clone(item.state);
+    appData.branches.push(History.stateBranch(appData.state, "历史恢复前状态", "恢复前"));
+    appData.state = History.restoreBefore(appData.state, appData.past, index);
     appData.past = appData.past.slice(0, index);
     appData.future = [];
     persist(); renderAll(); toast("历史节点已恢复");
@@ -1330,22 +1461,44 @@
     download(`白熊公司_${appData.state.meta.id}_第${appData.state.meta.day}天.json`, JSON.stringify(envelope, null, 2), "application/json;charset=utf-8");
   }
 
+  function validateImportedData(parsed) {
+    const source = parsed && parsed.state ? {
+      state: parsed.state,
+      past: Array.isArray(parsed.past) ? parsed.past : [],
+      future: Array.isArray(parsed.future) ? parsed.future : [],
+      branches: Array.isArray(parsed.branches) ? parsed.branches : []
+    } : { state: parsed, past: [], future: [], branches: [] };
+    const data = History.normalizeAppData(clone(source));
+    const validateState = (state, label) => {
+      const validation = Core.validateSave(state);
+      if (!validation.ok) throw new Error(`${label}：${validation.reason}`);
+    };
+    validateState(data.state, "当前状态无效");
+    let cursor = clone(data.state);
+    for (let index = data.past.length - 1; index >= 0; index -= 1) {
+      cursor = History.undoState(cursor, data.past[index]);
+      validateState(cursor, `撤销历史${index + 1}无效`);
+    }
+    cursor = clone(data.state);
+    for (let index = data.future.length - 1; index >= 0; index -= 1) {
+      cursor = History.redoState(cursor, data.future[index]);
+      validateState(cursor, `重做历史${index + 1}无效`);
+    }
+    for (const branch of data.branches) validateState(History.branchEndpoint(branch), "分支末端无效");
+    return data;
+  }
+
   function importJson(file) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
         const parsed = JSON.parse(reader.result);
-        const candidate = parsed.state ? parsed.state : parsed;
-        const validation = Core.validateSave(candidate);
-        if (!validation.ok) throw new Error(validation.reason);
+        const candidateData = validateImportedData(parsed);
         if (appData.state && !confirm("读取存档将替换当前状态；当前状态仍可先导出。继续吗？")) return;
-        appData = parsed.state ? {
-          state: parsed.state,
-          past: Array.isArray(parsed.past) ? parsed.past : [],
-          future: Array.isArray(parsed.future) ? parsed.future : [],
-          branches: Array.isArray(parsed.branches) ? parsed.branches : []
-        } : { state: parsed, past: [], future: [], branches: [] };
+        if (appData.state) candidateData.branches.push(History.stateBranch(appData.state, "读取JSON存档前", "读取前"));
+        candidateData.branches = candidateData.branches.slice(-6);
+        appData = candidateData;
         persist(); renderAll(); toast("存档读取成功");
       } catch (error) { toast(`读取失败：${error.message}`, true); }
     };
@@ -1407,12 +1560,13 @@
     const remaining = calculatedTimer(state.timer);
     $("#judge-timer").textContent = formatTime(remaining);
     if (state.timer.running && remaining <= 0) {
-      state.timer.running = false;
-      state.timer.remaining = 0;
-      state.timer.endsAt = null;
-      state.publicQueue.push({ id: `pub-${Date.now()}`, type: "timer", text: "本阶段计时结束", createdAt: new Date().toISOString(), published: false });
-      state.events.push(Core.makeEvent("timer", "本阶段计时结束，已生成待发布公告。"));
-      persist(); renderEvents(); renderHeader(); renderDirector();
+      commit("阶段计时结束", (current) => {
+        current.timer.running = false;
+        current.timer.remaining = 0;
+        current.timer.endsAt = null;
+        current.publicQueue.push({ id: `pub-${Date.now()}`, type: "timer", text: "本阶段计时结束", createdAt: new Date().toISOString(), published: false });
+        current.events.push(Core.makeEvent("timer", "本阶段计时结束，已生成待发布公告。"));
+      });
     } else if (state.timer.running) {
       const projection = Core.publicProjection(state);
       projection.timer.remaining = remaining;
@@ -1495,7 +1649,7 @@
       const text = Core.discussionGroups(appData.state, false).map((group) => `${group.room.currentFloor}层 ${Rules.roomById[group.room.id].name}：${group.members.map((member) => member.name).join("、")}`).join("\n");
       copyText(text || "本回合没有多人讨论组", "分组清单已复制");
     });
-    $("#discussion-groups").addEventListener("click", (event) => {
+    $("#discussion-groups").addEventListener("click", async (event) => {
       const attack = event.target.closest(".queue-attack");
       const floor = event.target.closest(".queue-floor");
       const toxin = event.target.closest(".queue-toxin");
@@ -1521,7 +1675,8 @@
         });
       } else if (floor) {
         const player = Core.getPlayer(appData.state, floor.dataset.player);
-        const payload = floorPayload(player.roomId, player);
+        const payload = await floorPayload(player.roomId, player);
+        if (!payload) return;
         commit("将楼层效果加入事件队列", (state) => {
           Core.queueEvent(state, { kind: "floor", text: `${player.name}尝试发动${Rules.roomById[player.roomId].name}效果`, payload: { playerId: player.id, ...payload } });
         });
@@ -1530,12 +1685,29 @@
         const actor = Core.getPlayer(appData.state, toxin.dataset.actor);
         const group = Core.discussionGroups(appData.state, true).find((item) => item.room.id === card.dataset.room);
         const candidates = group ? group.members.filter((item) => item.id !== actor.id) : [];
-        const targetName = prompt(`剧毒物目标（填写玩家名）：${candidates.map((item) => item.name).join("、")}`, candidates[0] ? candidates[0].name : "");
-        const target = candidates.find((item) => item.name === targetName);
-        if (!target) return toast("未找到同空间目标", true);
+        if (!candidates.length) return toast("同空间没有可选择的剧毒物目标", true);
+        const targetChoice = await askDecision({
+          kicker: "剧毒物 · 优先结算",
+          title: `选择${actor.name}的剧毒物目标`,
+          summary: "目标范围已经限定为同一空间内的其他存活角色。剧毒会自动排在攻击之前。",
+          rule: Rules.roomById.chemical.effect,
+          fields: [{ name: "targetId", label: "同空间目标", type: "select", required: true, value: candidates[0].id, options: candidates.map((item) => ({ value: item.id, label: `${item.name} · 血${item.stats.hp} · ${item.items.armorAvailable ? "防弹衣" : "无防弹衣"} · ${item.items.bubbleExpires !== null ? "有泡泡" : "无泡泡"}` })) }],
+          confirmLabel: "选择目标"
+        });
+        if (!targetChoice) return;
+        const target = candidates.find((item) => item.id === targetChoice.targetId);
         const protections = {};
         if (target.items.armorAvailable && target.items.bubbleExpires !== null) {
-          protections[target.id] = (prompt("目标同时有防弹衣和泡泡。消耗 armor 或 bubble？", "bubble") || "bubble").trim();
+          const protectionChoice = await askDecision({
+            kicker: "剧毒物 · 防护选择",
+            title: `选择${target.name}消耗的防护`,
+            summary: "本次剧毒带有致死性标签，防弹衣和泡泡均可抵挡。",
+            rule: "多防护并存时由裁判选择；选择会随剧毒事件一起写入队列。",
+            fields: [{ name: "protection", label: "消耗项", type: "select", value: "bubble", required: true, options: [{ value: "bubble", label: "泡泡" }, { value: "armor", label: "防弹衣" }] }],
+            confirmLabel: "确认防护"
+          });
+          if (!protectionChoice) return;
+          protections[target.id] = protectionChoice.protection;
         }
         commit("将剧毒物加入事件队列", (state) => {
           Core.queueEvent(state, { kind: "toxin", text: `${actor.name}对${target.name}使用剧毒物（优先于攻击）`, payload: { actorId: actor.id, targetIds: [target.id], protections } });
@@ -1564,28 +1736,43 @@
         state.events.push(Core.makeEvent("room-swap", `${Rules.roomById[a].name}与${Rules.roomById[b].name}交换位置。`));
       }, appData.state.meta.debug);
     });
-    $("#event-queue").addEventListener("click", (event) => {
+    $("#event-queue").addEventListener("click", async (event) => {
       const apply = event.target.closest(".apply-event");
       const up = event.target.closest(".queue-up");
       const down = event.target.closest(".queue-down");
       const skip = event.target.closest(".skip-event");
-      if (apply) applyQueueEvent(apply.dataset.id);
+      if (apply) await applyQueueEvent(apply.dataset.id);
       if (up) moveQueue(up.dataset.id, -1);
       if (down) moveQueue(down.dataset.id, 1);
-      if (skip) commit("跳过事件队列项目", (state) => { const item = state.round.eventQueue.find((entry) => entry.id === skip.dataset.id); if (item) { item.skipped = true; item.rulingNote = prompt("填写跳过原因", "裁判改判") || "裁判改判"; } });
+      if (skip) {
+        const values = await askDecision({
+          kicker: "EVENT RULING",
+          title: "跳过事件队列项目",
+          summary: "跳过不会删除原事件，原因会进入裁判审计记录并可随历史撤销。",
+          fields: [{ name: "reason", label: "改判或跳过原因", type: "textarea", required: true, value: "裁判改判" }],
+          confirmLabel: "确认跳过"
+        });
+        if (values) commit("跳过事件队列项目", (state) => { const item = state.round.eventQueue.find((entry) => entry.id === skip.dataset.id); if (item) { item.skipped = true; item.rulingNote = values.reason.trim(); } });
+      }
     });
     $("#death-review").addEventListener("click", (event) => {
       const button = event.target.closest(".resolve-death");
       if (button) resolveDeathCard(button);
     });
-    $("#public-queue").addEventListener("click", (event) => {
+    $("#public-queue").addEventListener("click", async (event) => {
       const publish = event.target.closest(".publish-announcement");
       const edit = event.target.closest(".edit-announcement");
       if (publish) commit("发布玩家公告", (state) => { const result = Core.publishAnnouncement(state, publish.dataset.id); if (!result.ok) throw new Error(result.reason); });
       if (edit) {
         const item = appData.state.publicQueue.find((entry) => entry.id === edit.dataset.id);
-        const text = prompt("编辑待发布文案", item.text);
-        if (text != null) commit("编辑待发布公告", (state) => { state.publicQueue.find((entry) => entry.id === edit.dataset.id).text = text; });
+        const values = await askDecision({
+          kicker: "PUBLIC BULLETIN",
+          title: "编辑待发布公告",
+          summary: "只有确认发布后的内容才会进入玩家公屏。",
+          fields: [{ name: "text", label: "公告文案", type: "textarea", required: true, value: item.text }],
+          confirmLabel: "保存文案"
+        });
+        if (values) commit("编辑待发布公告", (state) => { state.publicQueue.find((entry) => entry.id === edit.dataset.id).text = values.text.trim(); });
       }
     });
     $("#named-save").addEventListener("click", namedSave);
@@ -1601,7 +1788,9 @@
       if (load) {
         const found = saves.find((save) => save.id === load.dataset.id);
         if (found && confirm(`读取存档“${found.name}”？`)) {
-          if (appData.state) appData.branches.push({ id: `branch-${Date.now()}`, createdAt: new Date().toISOString(), from: "读取命名存档前", snapshots: [{ label: "读取前", at: new Date().toISOString(), state: clone(appData.state) }] });
+          const validation = Core.validateSave(found.state);
+          if (!validation.ok) return toast(`命名存档损坏：${validation.reason}`, true);
+          if (appData.state) appData.branches.push(History.stateBranch(appData.state, "读取命名存档前", "读取前"));
           appData.state = clone(found.state); appData.past = []; appData.future = []; persist(); renderAll();
         }
       }
@@ -1614,10 +1803,13 @@
       const button = event.target.closest(".restore-branch");
       if (!button) return;
       const branch = appData.branches.find((item) => item.id === button.dataset.id);
-      if (branch && branch.snapshots.length && confirm("恢复该分支末端？当前状态会保留为新分支。")) {
-        const snapshot = branch.snapshots[branch.snapshots.length - 1];
-        appData.branches.push({ id: `branch-${Date.now()}`, createdAt: new Date().toISOString(), from: "分支切换前", snapshots: [{ label: "切换前", at: new Date().toISOString(), state: clone(appData.state) }] });
-        appData.state = clone(snapshot.state); appData.past = []; appData.future = []; persist(); renderAll();
+      const endpoint = History.branchEndpoint(branch);
+      if (endpoint && confirm("恢复该分支末端？当前状态会保留为新分支。")) {
+        const validation = Core.validateSave(endpoint);
+        if (!validation.ok) return toast(`分支末端损坏：${validation.reason}`, true);
+        appData.branches.push(History.stateBranch(appData.state, "分支切换前", "切换前"));
+        appData.branches = appData.branches.slice(-6);
+        appData.state = endpoint; appData.past = []; appData.future = []; persist(); renderAll();
       }
     });
     $("#init-ranking").addEventListener("click", initRanking);

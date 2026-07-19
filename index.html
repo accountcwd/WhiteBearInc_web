@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>白熊公司 · 裁判结算台</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?build=20260719">
 </head>
 <body>
   <div id="public-app" class="public-shell hidden">
@@ -384,10 +384,24 @@
     </div>
   </div>
 
+  <div id="decision-modal" class="decision-modal hidden" role="dialog" aria-modal="true" aria-labelledby="decision-title">
+    <form id="decision-form" class="decision-card">
+      <header>
+        <div><span id="decision-kicker" class="eyebrow">REFEREE DECISION</span><h2 id="decision-title">裁判确认</h2></div>
+        <button id="decision-close" class="icon-button" type="button" aria-label="关闭">×</button>
+      </header>
+      <p id="decision-summary" class="decision-summary"></p>
+      <div id="decision-rule" class="decision-rule hidden"></div>
+      <div id="decision-fields" class="decision-fields"></div>
+      <footer><button id="decision-cancel" class="ghost-button" type="button">取消</button><button id="decision-confirm" class="primary-button" type="submit">确认</button></footer>
+    </form>
+  </div>
+
   <div id="toast" class="toast" role="status"></div>
-  <script src="rules-data.js"></script>
-  <script src="rules-core.js"></script>
-  <script src="workflow-guide.js"></script>
-  <script src="app.js"></script>
+  <script src="rules-data.js?build=20260719"></script>
+  <script src="rules-core.js?build=20260719"></script>
+  <script src="workflow-guide.js?build=20260719"></script>
+  <script src="history-store.js?build=20260719"></script>
+  <script src="app.js?build=20260719-2"></script>
 </body>
 </html>

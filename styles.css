@@ -486,6 +486,12 @@ td input, td select { min-width: 90px; margin: 0; padding: 7px 8px; }
 .floor-effect { grid-column: 2; min-width: 0; padding: 5px 9px 6px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 10px; line-height: 1.35; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .floor-card:focus { outline: 2px solid rgba(47,127,200,.32); outline-offset: 1px; }
 .floor-card:focus .floor-effect { display: block; overflow: visible; }
+.private-intel-panel { grid-column: 1 / -1; padding: 14px; border: 1px solid rgba(183,121,31,.3); border-radius: 14px; background: #fff9ec; }
+.private-intel-panel .panel-title { margin-bottom: 9px; }
+.private-intel { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px; border-radius: 10px; background: white; color: #6f4c15; }
+.private-intel + .private-intel { margin-top: 7px; }
+.private-intel strong { font-size: 14px; line-height: 1.55; }
+.private-intel small { flex: 0 0 auto; color: var(--muted); font-size: 11px; }
 .floor-card:focus .occupants { flex-wrap: wrap; overflow: visible; }
 .occupants { display: flex; flex-wrap: nowrap; gap: 4px; margin-top: 5px; overflow: hidden; }
 .occupant { max-width: 180px; overflow: hidden; padding: 2px 5px; border-radius: 5px; background: rgba(33,168,143,.10); color: #176f62; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
@@ -557,6 +563,19 @@ td input, td select { min-width: 90px; margin: 0; padding: 7px 8px; }
 }
 .toast.show { opacity: 1; transform: none; }
 .toast.error { border-color: rgba(217,74,85,.45); color: var(--danger); }
+.decision-modal { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 24px; background: rgba(26,48,55,.34); backdrop-filter: blur(5px); }
+.decision-modal.hidden { display: none; }
+.decision-card { width: min(620px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 22px; border: 1px solid #dce7e8; border-radius: 20px; background: #fff; box-shadow: 0 24px 70px rgba(33,66,75,.22); }
+.decision-card > header, .decision-card > footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.decision-card > header h2 { margin: 5px 0 0; font-size: 25px; }
+.decision-summary { margin: 16px 0 0; color: var(--muted); font-size: 14px; line-height: 1.65; }
+.decision-rule { margin-top: 13px; padding: 11px 13px; border-left: 3px solid var(--warning); border-radius: 8px; background: #fff8e9; color: #72501a; font-size: 13px; line-height: 1.55; }
+.decision-fields { display: grid; gap: 13px; margin: 18px 0; }
+.decision-field { display: grid; gap: 7px; color: #314a52; font-size: 13px; font-weight: 700; }
+.decision-field input, .decision-field select, .decision-field textarea { width: 100%; }
+.decision-field textarea { min-height: 94px; resize: vertical; }
+.decision-field small { color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.45; }
+.decision-card > footer { justify-content: flex-end; padding-top: 15px; border-top: 1px solid var(--line); }
 
 /* 现场裁判通常在高分屏或投屏环境使用：统一再提升一档可读性。 */
 html, body { font-size: 16px; }

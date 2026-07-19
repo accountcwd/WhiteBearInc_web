@@ -1,0 +1,19 @@
+name: White Bear referee checks
+
+on:
+  push:
+    branches: [main, codex/rule-hardening]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Syntax and rule regression tests
+        run: npm run check
